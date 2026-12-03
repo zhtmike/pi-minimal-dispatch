@@ -33,7 +33,8 @@ one deliberately small surface.
    decides what each lane is. Persona frameworks
    encode yesterday's division of labor; briefs encode today's.
 2. **The filesystem is the whole protocol.** Briefs in, per-lane JSONL
-   event streams, one JSON manifest, `<wave>-<name>.md` artifacts out. No
+   event streams and persisted sessions, one JSON manifest,
+   `<wave>-<name>.md` artifacts out. No
    hub, no broker, no in-memory runtime state. Any process — including a
    session that never dispatched — can read, re-adopt, or collect a wave
    from plain files; `grep` is a valid monitoring tool.
@@ -49,24 +50,26 @@ one deliberately small surface.
    `hyperlink`, and `Markdown` from `@earendil-works/pi-tui` plus
    `getMarkdownTheme` from the pi host (loader-aliased host copies —
    never dependency entries); `Type` from `typebox` — pi's documented
-   import, mapped by the host loader on both the 1.4.0 floor and 1.5.0 —
-   beside a local `stringEnum` helper that keeps the literal-union typing
-   pi-ai's `StringEnum` lost. Plain TypeScript, no build step (pi runs
+   import, mapped by the host loader — beside a local `stringEnum` helper
+   that keeps the literal-union typing pi-ai's npm `StringEnum` loses.
+   Plain TypeScript, no build step (pi runs
    extensions via jiti).
 
 ## Mechanics
 
 - **Lane**: detached via an argv array (no `sh -c` wrapper to mangle) in its
   own process group; the `timeout` wrapper is the deadline leash, so it holds
-  even when the dispatcher is gone.
+  even when the dispatcher is gone. Every lane persists its session under its
+  slug in `<workDir>/<wave>-sessions/`, so a later wave's `resume` forks it:
+  the source stays immutable and the continued lane is an ordinary new record.
 - **Registry**: `<workDir>/<wave>-manifest.json`, created atomically (`wx` —
   slug collisions and concurrent same-wave dispatches fail loudly). Plain
   JSON on disk: pids, process start-times, deadlines, brief paths, and the
   dispatcher's owner record (session id, pid, host, start-time) — everything
   a later session needs to re-adopt the wave. Cleanup stays an explicit
   step — now `release`: it deletes exactly the manifest's enumerated paths
-  plus collect artifacts and the manifest itself, refusing unsettled and
-  foreign-owned waves.
+  plus collect artifacts, the manifest itself, and the wave's session dir,
+  refusing unsettled and foreign-owned waves.
 - **State**: derived on every call from the event stream, PID liveness, and
   the deadline — never stored, never stale. The statusbar and `/lanes` are
   TUI conveniences over this derived state; `/lanes` additionally lists
@@ -78,7 +81,9 @@ one deliberately small surface.
 
 No queueing, no steering, no fleet UI — each is a real feature somewhere in
 the ecosystem and deliberately absent here. Steering is kill + redispatch
-(briefs are files: refine and re-run under a new slug). Queueing hides the
+(briefs are files: refine and re-run under a new slug); continuing a
+terminal lane (`resume`) is not steering — a follow-up to a running lane is
+refused, wait or kill first. Queueing hides the
 caller's pacing decisions inside the tool where they can't be audited. A
 fleet UI is what the statusbar line and `/lanes` already cover in the
 deliberate extent. When one of these stops feeling like a cut, that is the
@@ -86,14 +91,16 @@ signal to re-read the positioning above, not to grow the surface.
 
 ## Compatibility posture
 
-- **Floor**: pi ≥ 1.4.0, Node ≥ 22.19.0, POSIX only (process groups, GNU
+- **Floor**: pi ≥ 1.7.0, Node ≥ 22.19.0, POSIX only (process groups, GNU
   `timeout`; process start times from `/proc/<pid>/stat` on Linux,
   `ps -o lstart=` on macOS). CI typechecks the host-API surface against
-  both the 1.4.0 floor and latest pi.
+  both the 1.7.0 floor and latest pi.
 - **What can break**: the lane protocol rides pi's CLI flags
-  (`--mode json --no-session -ns -ne --tools --no-mcp --model --thinking`)
-  and JSON event stream (`session` header, `message_start`/`message_end`,
-  `agent_settled`). Both have changed within pi's 1.x line before —
+  (`--mode json --session-dir --session-id --fork -ns -ne --tools --no-mcp
+  --model --thinking`), the persisted session files a continued lane forks
+  (pi's own session format), and JSON event stream (`session` header,
+  `message_start`/`message_end`, `agent_settled`). The flags and the event
+  stream have each changed within pi's 1.x line before —
   `--tools` semantics moved in 1.0.4 (patterns, `mcp__` entries) and 1.1.0
   (`+name`/`-name` modifiers, which this extension rejects at the tool
   boundary precisely because they silently widen the default selection).

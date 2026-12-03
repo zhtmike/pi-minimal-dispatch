@@ -25,19 +25,19 @@ pi-minimal-dispatch takes the other end of the trade:
   file (`briefPath`) — plus optional `model`/`thinking` pins; the
   dispatching agent writes each brief, so it keeps the judgment.
 - **The filesystem is the whole protocol** — briefs in, JSONL events,
-  one manifest, artifacts out; no server, no in-memory state, re-adoptable
-  by any later session.
+  persisted sessions, one manifest, artifacts out; no server, no in-memory
+  state, re-adoptable by any later session.
 - **The caller decides scale** — no queue, no pool, no cap; external
   limits are the caller's discipline.
 - **Zero runtime dependencies** — Node builtins and a small host-API
-  surface; CI typechecks the pi 1.4.0 floor and latest pi.
+  surface; CI typechecks the pi 1.7.0 floor and latest pi.
 
 The full design rationale, positioning, and origin story:
 [docs/design.md](docs/design.md).
 
 ## Requirements
 
-- pi ≥ 1.4.0, **macOS or Linux** (POSIX process groups, `timeout`,
+- pi ≥ 1.7.0, **macOS or Linux** (POSIX process groups, `timeout`,
   process start times — Windows is not supported): Linux reads
   `/proc/<pid>/stat`; macOS needs `ps -o lstart=`
 - GNU `timeout`: preinstalled on Linux; on macOS `brew install coreutils`
@@ -100,8 +100,10 @@ human may always delete by hand ([details](docs/api.md#release)).
 (slugs are single-use). **Hang detection**: `lastEventAgeSec` is the
 signal — no event growth for ~2× the lane's normal turn latency ⇒
 `kill` and redispatch. **Failed lanes**: `wait` wakes at the first failure —
-`waitMode: "hold"` sees the running siblings through, or steer: `kill` +
-redispatch under a new slug.
+`waitMode: "hold"` sees the running siblings through, steer: `kill` +
+redispatch under a new slug, or continue the lane — a new wave's lane with
+`resume: "<wave>/<lane>"` forks its persisted session and takes the
+follow-up brief ([details](docs/api.md#recovering-partial-work)).
 
 ### When to dispatch — a drop-in policy block
 
@@ -163,7 +165,9 @@ parameters. Invalid files fail loudly. Full table and precedence rules:
 ## Status bar & `/lanes`
 
 While any tracked lane runs — or has failed and the wave is not yet
-released — the footer shows one line:
+released — the footer shows one line. A session starting in a new process
+(`pi --session`, `/resume` after an exit) adopts the default workDir's waves
+at start, so its live lanes reach the footer without a `lanes` call:
 
 ```text
 [lanes: 2 running · 1 failed (deadline) · 1 settled]

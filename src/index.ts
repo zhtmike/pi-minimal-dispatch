@@ -2,7 +2,7 @@
  * pi-minimal-dispatch — detached lane dispatch with visible state (README.md).
  * `dispatch`: spawn a wave of detached `timeout … pi --mode json …` lanes, return immediately.
  * `lanes`: stateless status/kill/collect over the wave's manifest + event streams.
- * The lane protocol is fixed (`--mode json --no-session -ns`); every variable
+ * The lane protocol is fixed (`--mode json --session-dir <dir> --session-id <name> -ns`); every variable
  * knob is configurable (docs/API.md → Configuration).
  */
 
@@ -23,6 +23,7 @@ import {
 	deriveLanes,
 	deriveLane,
 	deriveTrace,
+	findSessionFiles,
 	groupAlive,
 	laneEvents,
 	liveUnsettledLanes,
@@ -35,6 +36,8 @@ import {
 	releaseUnblocked,
 	releaseWave,
 	scanWaves,
+	sessionDirFor,
+	sessionParentOf,
 	terminalState,
 	unconsumedTranscripts,
 	waitForTerminal,
@@ -81,6 +84,7 @@ import {
 	parseLanesArgs,
 	resolveExecutable,
 	resolveLaneFilter,
+	resolveResumes,
 	resolveWaitMode,
 	selectKillTargets,
 	waveClaimedError,
@@ -88,8 +92,8 @@ import {
 } from "./lane.ts";
 
 /**
- * `Type.Unsafe` keeps the literal-union typing that `defineTool`'s TypeBox inference reads;
- * the emitted `{ type: "string", enum: [...] }` matches pi-ai's `StringEnum`.
+ * pi-ai's npm `StringEnum` returns a pi-schema `Schema` whose TypeBox `Static` is `unknown`, so
+ * `params` would lose the enum types; `Type.Unsafe` keeps the literal union `defineTool` infers.
  */
 function stringEnum<T extends readonly string[]>(values: T, options?: { description?: string }) {
 	return Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...(options?.description ? { description: options.description } : {}) });
@@ -99,7 +103,7 @@ function stringEnum<T extends readonly string[]>(values: T, options?: { descript
 let readSettings!: () => { defaultProvider?: string; defaultModel?: string };
 
 /** Spawn one lane detached; a failure at any step becomes the record's spawnError, never a throw. */
-function spawnLane(workDir: string, wave: string, lane: LaneParams, cfg: DispatchConfig, timeoutBin: string): LaneRecord {
+function spawnLane(workDir: string, wave: string, lane: LaneParams, cfg: DispatchConfig, timeoutBin: string, sessionDir: string, forkFrom?: string): LaneRecord {
 	const briefPath = path.resolve(lane.briefPath!); // materialized before spawn: caller file or the inline write
 	const record: LaneRecord = {
 		name: lane.name,
@@ -123,7 +127,7 @@ function spawnLane(workDir: string, wave: string, lane: LaneParams, cfg: Dispatc
 		errFd = fs.openSync(record.errPath, "w");
 		const args = [
 			timeoutBin,
-			...buildLaneArgs(lane, cfg, record.deadlineSec, Math.ceil(cfg.killGraceMs / 1000)),
+			...buildLaneArgs(lane, cfg, record.deadlineSec, Math.ceil(cfg.killGraceMs / 1000), sessionDir, forkFrom),
 		];
 		const child = spawn(args[0], args.slice(1), {
 			detached: true, // own process group; survives this process's exit
@@ -163,7 +167,7 @@ const dispatchTool = defineTool({
 	name: "dispatch",
 	label: "Dispatch lanes",
 	description:
-		"Spawn detached sub-agent lanes (fresh pi processes) for a wave and return immediately; " +
+		"Spawn detached sub-agent lanes for a wave and return immediately; " +
 		"lanes survive this session's exit, and every lane in the call is spawned — no queueing. " +
 		"A lane's brief is its entire prompt — inline (`brief`) or a file (`briefPath`); write briefs first; state in the brief that the lane's final message is its deliverable; " +
 		"a lane sees nothing else: no skills, no session context, read-only tools unless granted more, never the dispatch tool. " +
@@ -182,6 +186,7 @@ const dispatchTool = defineTool({
 				tools: Type.Optional(Type.String({ description: "Tool allowlist, comma-separated; default 'read,grep,find,ls' (read-only). Role shapes: research+web 'read,grep,find,ls,codemode' with mcp:true; verification 'read,grep,find,ls,bash' (runs tests, edits nothing); implementation 'read,grep,find,ls,bash,edit,write' (+ codemode, mcp:true when it needs online resources). Grant bash/edit/write only with cause" })),
 				noExtensions: Type.Optional(Type.Boolean({ description: "Drop all extensions incl. MCP (passes -ne)" })),
 				mcp: Type.Optional(Type.Boolean({ description: "true: connect MCP servers — the lane's tools must then name a route to them ('codemode' or 'tool_search'; an 'mcp__server__*' entry alone reaches only direct-exposure servers — pair it with codemode); default false — no MCP servers connect" })),
+				resume: Type.Optional(Type.String({ description: "'<wave>/<lane>' — continue that lane's persisted session (its context); the brief is the follow-up prompt" })),
 			}),
 			{ minItems: 1 },
 		),
@@ -210,6 +215,8 @@ const dispatchTool = defineTool({
 		assertLaneTools(params.lanes);
 		// A brief that demands a shell the lane lacks fails here, not mid-run after spawn.
 		assertBriefTools(params.lanes);
+		// Every resume resolves to a forkable session file before the claim — a refusal names its fix.
+		const resumes = resolveResumes(params.lanes, workDir);
 
 		// Default-model lane cap — before the manifest claim.
 		if (cfg.maxDefaultLanes !== undefined) {
@@ -220,6 +227,7 @@ const dispatchTool = defineTool({
 				incoming: params.lanes,
 				provider: settings.defaultProvider,
 				model: settings.defaultModel,
+				resumes,
 			});
 		}
 
@@ -243,10 +251,12 @@ const dispatchTool = defineTool({
 			throw e;
 		}
 
+		const sessionDir = sessionDirFor(workDir, params.wave);
 		let timeoutBin: string;
 		try {
 			timeoutBin = resolveExecutable(cfg.timeoutBin, "timeoutBin");
 			resolveExecutable(cfg.piBin, "piBin");
+			fs.mkdirSync(sessionDir, { recursive: true }); // lanes persist their sessions here
 		} catch (e) {
 			fs.closeSync(claimFd);
 			fs.unlinkSync(manifestPath);
@@ -262,7 +272,7 @@ const dispatchTool = defineTool({
 			lanes: [],
 		};
 		for (const lane of params.lanes) {
-			manifest.lanes.push(spawnLane(workDir, params.wave, lane, cfg, timeoutBin));
+			manifest.lanes.push(spawnLane(workDir, params.wave, lane, cfg, timeoutBin, sessionDir, resumes.get(lane.name)?.path));
 		}
 
 		try {
@@ -283,6 +293,7 @@ const dispatchTool = defineTool({
 				fs.closeSync(claimFd);
 			} catch {}
 			fs.unlinkSync(manifestPath);
+			fs.rmSync(sessionDir, { recursive: true, force: true });
 			throw e;
 		}
 		trackWave(params.wave, workDir);
@@ -591,6 +602,12 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", (_event, ctx) => {
 		uiCtx = ctx;
+		// A new process tracks nothing yet: adopt the default workDir's waves so a resumed
+		// session's live lanes reach the footer without a lanes call; an existing entry stays.
+		const defaultDir = path.resolve(loadConfig().workDir);
+		for (const wave of waveSlugsIn(defaultDir)) {
+			if (!tracked.has(wave)) tracked.set(wave, defaultDir);
+		}
 		// session replacement (new/resume/fork) keeps module state: re-arm if waves are still in flight
 		armPolling();
 	});
@@ -655,6 +672,7 @@ export default function (pi: ExtensionAPI) {
 				const artifactPath = artifactPathFor(m, record);
 				const artifact =
 					fs.existsSync(artifactPath) ? { path: artifactPath, content: fs.readFileSync(artifactPath, "utf8") } : undefined;
+				const [sessionPath] = findSessionFiles(m.workDir, wave, record.name);
 				ctx.ui.notify(
 					formatLaneInspector(
 						{
@@ -663,6 +681,8 @@ export default function (pi: ExtensionAPI) {
 							trace: deriveTrace(events),
 							eventsPath: record.eventsPath,
 							errPath: record.errPath,
+							sessionPath,
+							parentSession: sessionParentOf(events),
 							artifact,
 						},
 						renderPath,

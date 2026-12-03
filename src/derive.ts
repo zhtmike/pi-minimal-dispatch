@@ -279,7 +279,40 @@ export function artifactPathFor(m: Manifest, lane: LaneRecord): string {
 	return path.join(m.workDir, `${m.wave}-${lane.name}.md`);
 }
 
-/** Every file a release may delete: manifest-enumerated paths, collect artifacts, the manifest. */
+/** Directory pi persists every lane's session into — dispatch creates it, release deletes it. */
+export function sessionDirFor(workDir: string, wave: string): string {
+	return path.join(workDir, `${wave}-sessions`);
+}
+
+/**
+ * Session files pi wrote for `lane` in the wave's session dir (`*_<lane>.jsonl`, sorted) —
+ * zero, one, or more. A dir that does not exist yet reads as none; an unreadable one throws.
+ */
+export function findSessionFiles(workDir: string, wave: string, lane: string): string[] {
+	const dir = sessionDirFor(workDir, wave);
+	let names: fs.Dirent[];
+	try {
+		names = fs.readdirSync(dir, { withFileTypes: true });
+	} catch (e: any) {
+		if (e.code === "ENOENT") return [];
+		throw e;
+	}
+	return names
+		.filter((d) => d.isFile() && d.name.endsWith(`_${lane}.jsonl`))
+		.map((d) => path.join(dir, d.name))
+		.sort();
+}
+
+/** The `session` header's `parentSession` — the source session a forked lane continues; undefined for a fresh lane. */
+export function sessionParentOf(events: LaneEvent[]): string | undefined {
+	for (const e of events) {
+		if (e.type !== "session") continue;
+		return typeof e.parentSession === "string" ? e.parentSession : undefined;
+	}
+	return undefined;
+}
+
+/** Every file a release may delete: manifest-enumerated paths, collect artifacts, the manifest. The session dir rides beside them (releaseWave). */
 export function releasePaths(m: Manifest): string[] {
 	const paths: string[] = [];
 	for (const lane of m.lanes) {
@@ -301,7 +334,10 @@ export function unconsumedTranscripts(m: Manifest): string[] {
 	return names;
 }
 
-/** Delete exactly `releasePaths(m)`, tolerating already-deleted files. The decision is the caller's. */
+/**
+ * Delete exactly `releasePaths(m)` plus the wave's session dir, tolerating already-deleted
+ * paths. The session dir is dispatch-owned — pi alone writes inside it. The decision is the caller's.
+ */
 export function releaseWave(m: Manifest): { deleted: string[]; absent: number } {
 	const deleted: string[] = [];
 	let absent = 0;
@@ -313,6 +349,13 @@ export function releaseWave(m: Manifest): { deleted: string[]; absent: number } 
 			if (e.code === "ENOENT") absent++;
 			else throw e;
 		}
+	}
+	const sessionDir = sessionDirFor(m.workDir, m.wave);
+	if (fs.existsSync(sessionDir)) {
+		fs.rmSync(sessionDir, { recursive: true, force: true });
+		deleted.push(sessionDir);
+	} else {
+		absent++;
 	}
 	return { deleted, absent };
 }

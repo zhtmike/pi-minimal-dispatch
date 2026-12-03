@@ -120,10 +120,11 @@ const solo = manifest({ lanes: [lane({ briefPath: brief, eventsPath: events, err
 fs.writeFileSync(manifestFile, JSON.stringify(solo));
 const result = releaseWave(solo);
 check(
-	"releaseWave: deletes exactly the enumerated set",
+	"releaseWave: deletes exactly the enumerated set; an absent session dir counts absent",
 	result.deleted.length === 5 &&
-		result.absent === 0 &&
-		![brief, events, err, artifact, manifestFile].some((p) => fs.existsSync(p)),
+		result.absent === 1 &&
+		![brief, events, err, artifact, manifestFile].some((p) => fs.existsSync(p)) &&
+		!result.deleted.some((p) => p.endsWith("-sessions")),
 	JSON.stringify(result),
 );
 
@@ -131,9 +132,25 @@ fs.writeFileSync(manifestFile, "{}");
 const absentRun = releaseWave(solo);
 check(
 	"releaseWave: ENOENT within the set is tolerated and counted",
-	absentRun.absent === 4 && absentRun.deleted.length === 1,
+	absentRun.absent === 5 && absentRun.deleted.length === 1,
 	JSON.stringify(absentRun),
 );
+
+// The session dir is dispatch-owned: release removes it whole and reports its path.
+const sessionDir = path.join(tmp, "w-sessions");
+fs.mkdirSync(path.join(sessionDir, "nested"), { recursive: true });
+fs.writeFileSync(path.join(sessionDir, "nested", "2026-12-03T09-07-10-760Z_solo.jsonl"), "session\n");
+fs.writeFileSync(manifestFile, "{}");
+const withDir = releaseWave(solo);
+check(
+	"releaseWave: the wave's session dir is removed recursively and joins deleted after the files",
+	withDir.deleted.length === 2 &&
+		withDir.deleted[withDir.deleted.length - 1] === sessionDir &&
+		withDir.absent === 4 &&
+		!fs.existsSync(sessionDir),
+	JSON.stringify(withDir),
+);
+check("releasePaths: the session dir is not among the enumerated files", !releasePaths(solo).includes(sessionDir));
 
 // --- terminality interplay (the release precondition) ----------------------
 

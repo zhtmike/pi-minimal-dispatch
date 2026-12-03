@@ -4,7 +4,7 @@ Guidance for AI agents working in this repository.
 
 ## What this is
 
-`pi-minimal-dispatch` is a [pi](https://pi.dev) extension (pi ≥ 1.4.0) with a
+`pi-minimal-dispatch` is a [pi](https://pi.dev) extension (pi ≥ 1.7.0) with a
 deliberately small surface: two tools (`dispatch`, `lanes`), one manifest
 format, one derivation core. Read [README.md](README.md) first, then
 [docs/api.md](docs/api.md) — together they are the user-facing contract.
@@ -49,7 +49,7 @@ and adapt.
   inspector with capability-gated linked paths, and the expandable collect
   block are the deliberate extent of the UI).
 - Fail fast, never silently fall back: validation happens at the tool boundary
-  (slugs, brief paths, deadlines); a lane's failure becomes a visible state,
+  (slugs, brief paths, resumes, deadlines); a lane's failure becomes a visible state,
   not a swallowed error; a refusal names its fix — the exact call or config
   change that unblocks.
 - Detached spawns must stay detached: lanes outlive the dispatcher, deadlines

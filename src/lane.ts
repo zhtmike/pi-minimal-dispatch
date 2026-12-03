@@ -7,9 +7,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { DispatchConfig } from "./config.ts";
-import { type LaneRecord, splitModelPin, type WaitMode, type WaveScan } from "./derive.ts";
+import { type LaneRecord, type Manifest, deriveLane, findSessionFiles, readManifest, sessionDirFor, splitModelPin, terminalState, type WaitMode, type WaveScan } from "./derive.ts";
 
-export const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
 /** Tool allowlist used when a lane omits `tools` — read-only by design. */
 export const DEFAULT_LANE_TOOLS = "read,grep,find,ls";
@@ -35,16 +35,18 @@ export type LaneParams = {
 	tools?: string;
 	noExtensions?: boolean;
 	mcp?: boolean;
+	/** `"<wave>/<lane>"` — continue that terminal lane's persisted session; the brief is the follow-up prompt (resolveResumes). */
+	resume?: string;
 };
 
-/** Validate wave and lane slugs: kebab-case, max 64 chars, unique within the call. */
+/** Validate wave and lane slugs: kebab-case, max 64 chars, starting and ending alphanumeric (a lane's name is its pi session id), unique within the call. */
 export function assertSlugs(wave: string, names: string[]): void {
 	const bad: string[] = [];
 	if (!SLUG.test(wave)) bad.push(`wave '${wave}'`);
 	for (const n of names) if (!SLUG.test(n)) bad.push(`lane '${n}'`);
 	const dupes = names.filter((n, i) => names.indexOf(n) !== i);
 	for (const d of new Set(dupes)) bad.push(`duplicate lane '${d}'`);
-	if (bad.length > 0) throw new Error(`slugs must be kebab-case: lowercase letters/digits with hyphens inside (must start alphanumeric), max 64 chars, unique: ${bad.join(", ")}`);
+	if (bad.length > 0) throw new Error(`slugs must be kebab-case: lowercase letters/digits with hyphens inside (must start and end alphanumeric), max 64 chars, unique: ${bad.join(", ")}`);
 }
 
 /** Exactly one of briefPath or brief — the refusal names both params; an empty brief is neither. */
@@ -208,15 +210,110 @@ export function writeInlineBriefs(wave: string, lanes: LaneParams[], workDir: st
 	}
 }
 
+/** A continued lane's fork source: the source session file, plus the source lane's `model` pin for the default-model cap. */
+export type ResumeSource = { path: string; model?: string };
+
+/** First-line session header bound — the header is one small JSON line; entries after it never need reading. */
+const SESSION_HEADER_BYTES = 64 * 1024;
+
+/** The `cwd` a session file's header records — undefined when the header carries none. */
+function sessionHeaderCwd(file: string): string | undefined {
+	const fd = fs.openSync(file, "r");
+	try {
+		const buf = Buffer.alloc(SESSION_HEADER_BYTES);
+		const n = fs.readSync(fd, buf, 0, SESSION_HEADER_BYTES, 0);
+		const header = JSON.parse(buf.subarray(0, n).toString("utf8").split("\n")[0]) as { cwd?: unknown };
+		return typeof header.cwd === "string" ? header.cwd : undefined;
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+/**
+ * Validate every lane's `resume` and resolve its fork source — before the slug
+ * is claimed, nothing spawned. Refusals aggregate across lanes, each naming its
+ * fix: a malformed `<wave>/<lane>`; an unknown wave or lane; a source lane still
+ * running (wait or kill first — a follow-up to a live lane is steering); no
+ * session file, or several (fail closed); a session recorded in another cwd
+ * (the forked context holds paths relative to it). Returns the fork source per
+ * continued lane.
+ */
+export function resolveResumes(lanes: LaneParams[], workDir: string): Map<string, ResumeSource> {
+	const problems: string[] = [];
+	const out = new Map<string, ResumeSource>();
+	for (const lane of lanes) {
+		const resume = lane.resume;
+		if (resume === undefined) continue;
+		const refuse = (why: string): void => {
+			problems.push(`lane '${lane.name}': resume '${resume}' — ${why}`);
+		};
+		const [srcWave, srcLane, ...rest] = resume.split("/");
+		if (rest.length > 0 || !SLUG.test(srcWave ?? "") || !SLUG.test(srcLane ?? "")) {
+			refuse("expected '<wave>/<lane>' with kebab-case slugs");
+			continue;
+		}
+		let m: Manifest;
+		try {
+			m = readManifest(workDir, srcWave);
+		} catch (e: any) {
+			refuse(e.message); // the unknown-wave refusal, listing live waves
+			continue;
+		}
+		const source = m.lanes.find((l) => l.name === srcLane);
+		if (source === undefined) {
+			refuse(`unknown lane '${srcLane}' in wave '${srcWave}' — valid lanes: ${m.lanes.map((l) => l.name).join(", ")}`);
+			continue;
+		}
+		const status = deriveLane(source, Date.now());
+		if (!terminalState(status)) {
+			refuse(`lane '${srcWave}/${srcLane}' is ${status.state} — wait or kill first`);
+			continue;
+		}
+		const files = findSessionFiles(workDir, srcWave, srcLane);
+		if (files.length === 0) {
+			refuse(
+				`no session file for '${srcWave}/${srcLane}' in ${sessionDirFor(workDir, srcWave)} — ` +
+					"dispatched before sessions were persisted, killed before the first write, or its session files were deleted by hand",
+			);
+			continue;
+		}
+		if (files.length > 1) {
+			refuse(`${files.length} session files match (${files.join(", ")}) — keep exactly one`);
+			continue;
+		}
+		const file = files[0];
+		let cwd: string | undefined;
+		try {
+			cwd = sessionHeaderCwd(file);
+		} catch (e: any) {
+			refuse(`session file ${file} has no readable header (${e.message}) — not a fork source`);
+			continue;
+		}
+		if (cwd === undefined) {
+			refuse(`session file ${file} records no cwd — not a fork source`);
+			continue;
+		}
+		if (path.resolve(cwd) !== process.cwd()) {
+			refuse(`that session was recorded in ${path.resolve(cwd)} — run from there`);
+			continue;
+		}
+		out.set(lane.name, { path: file, model: source.model });
+	}
+	if (problems.length > 0) throw new Error(problems.join("\n"));
+	return out;
+}
+
 /**
  * Build the lane argv: `timeout -k <graceSec> <deadlineSec> pi --mode json
- * --no-session -ns [flags] @<brief>`. The json/no-session/-ns triple is the
- * fixed lane protocol (lanes never load skills); everything variable is a
- * parameter or config knob. `-k` escalates a caught SIGTERM to SIGKILL so a
- * stalled dispose cannot outlive the leash. Omitted `tools` defaults to a
- * read-only allowlist — a lane must be granted `bash`/`edit`/`write` explicitly.
+ * --session-dir <dir> --session-id <name> [--fork <source>] -ns [flags] @<brief>`.
+ * The json/session/-ns core is the fixed lane protocol (lanes never load skills;
+ * every lane persists its session under its slug, so a later wave can continue it
+ * with `--fork`); everything variable is a parameter or config knob. `-k`
+ * escalates a caught SIGTERM to SIGKILL so a stalled dispose cannot outlive
+ * the leash. Omitted `tools` defaults to a read-only allowlist — a lane must
+ * be granted `bash`/`edit`/`write` explicitly.
  */
-export function buildLaneArgs(lane: LaneParams, cfg: Pick<DispatchConfig, "piBin">, deadlineSec: number, killGraceSec: number): string[] {
+export function buildLaneArgs(lane: LaneParams, cfg: Pick<DispatchConfig, "piBin">, deadlineSec: number, killGraceSec: number, sessionDir: string, forkFrom?: string): string[] {
 	return [
 		"-k",
 		String(killGraceSec),
@@ -224,7 +321,11 @@ export function buildLaneArgs(lane: LaneParams, cfg: Pick<DispatchConfig, "piBin
 		cfg.piBin,
 		"--mode",
 		"json",
-		"--no-session",
+		"--session-dir",
+		sessionDir,
+		"--session-id",
+		lane.name,
+		...(forkFrom !== undefined ? ["--fork", forkFrom] : []),
 		"-ns",
 		...(lane.noExtensions ? ["-ne"] : []),
 		"--tools",
@@ -271,7 +372,8 @@ export type CapLane = { wave: string; lane: { name: string; model?: string } };
  * The dispatch-time refusal for `maxDefaultLanes`, before the manifest claim —
  * nothing spawns, no slug is burned. The refusal names the lanes. `existing`
  * is a thunk: called only when the new wave has default-tier lanes, so an
- * all-pinned wave pays no workDir census.
+ * all-pinned wave pays no workDir census. An incoming lane that resumes a
+ * source (`resumes`) without pinning `model` counts as pinned to the source's.
  */
 export function assertDefaultLaneCap(c: {
 	cap: number;
@@ -280,8 +382,10 @@ export function assertDefaultLaneCap(c: {
 	incoming: LaneParams[];
 	provider?: string;
 	model?: string;
+	/** `resolveResumes` output — continued lanes' source pins. */
+	resumes?: Map<string, ResumeSource>;
 }): void {
-	const incomingDefault = c.incoming.filter((l) => isDefaultModelPin(l.model, c.provider, c.model));
+	const incomingDefault = c.incoming.filter((l) => isDefaultModelPin(l.model ?? c.resumes?.get(l.name)?.model, c.provider, c.model));
 	if (incomingDefault.length === 0) return;
 	const existingDefault = c.existing().filter((e) => isDefaultModelPin(e.lane.model, c.provider, c.model));
 	if (existingDefault.length + incomingDefault.length <= c.cap) return;
@@ -349,24 +453,22 @@ export function resolveWaitMode(raw: unknown): WaitMode {
 /**
  * Resolve the `lane` filter to the wave's lanes it names (manifest order, same
  * records — tombstones and artifact writes must hit the manifest's objects).
- * undefined means no filter. A bare string is wrapped like pi's own edit tool
- * coerces model-shape mistakes; an unknown slug is an error listing the valid
+ * undefined means no filter. An unknown slug is an error listing the valid
  * lane names, after action×param compatibility (assertActionParams) ran first.
  */
-export function resolveLaneFilter(lanes: LaneRecord[], requested: string[] | string | undefined): LaneRecord[] | undefined {
+export function resolveLaneFilter(lanes: LaneRecord[], requested: string[] | undefined): LaneRecord[] | undefined {
 	if (requested === undefined) return undefined;
-	const names = typeof requested === "string" ? [requested] : requested;
-	if (!Array.isArray(names) || names.some((n) => typeof n !== "string")) {
-		throw new Error(`lane filter must be a lane name or an array of lane names, got ${JSON.stringify(requested)}`);
+	if (!Array.isArray(requested) || requested.some((n) => typeof n !== "string")) {
+		throw new Error(`lane filter must be an array of lane names, got ${JSON.stringify(requested)}`);
 	}
-	if (names.length === 0) throw new Error("lane filter is empty — name at least one lane of the wave");
+	if (requested.length === 0) throw new Error("lane filter is empty — name at least one lane of the wave");
 	const valid = lanes.map((l) => l.name);
 	const known = new Set(valid);
-	const unknown = [...new Set(names)].filter((n) => !known.has(n));
+	const unknown = [...new Set(requested)].filter((n) => !known.has(n));
 	if (unknown.length > 0) {
 		throw new Error(`unknown lane ${unknown.map((n) => `'${n}'`).join(", ")} in this wave — valid lanes: ${valid.join(", ")}`);
 	}
-	const wanted = new Set(names);
+	const wanted = new Set(requested);
 	return lanes.filter((l) => wanted.has(l.name));
 }
 

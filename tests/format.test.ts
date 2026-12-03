@@ -395,6 +395,34 @@ check(
 		return !noTools.includes("trace:") && !noTools.includes("last text") && withText.includes("last text: done second line");
 	})(),
 );
+check(
+	"inspector sessions: a continued lane names the session it resumes right after the head lines",
+	(() => {
+		const twoHeads = formatLaneInspector({ ...inspBase, status: st({}), parentSession: "/w/k9-sessions/1_k9.jsonl" }, (p) => `<${p}>`).split("\n");
+		const oneHead = formatLaneInspector({ ...inspBase, status: st({ state: "starting", lastEventAgeSec: null }), parentSession: "/w/k9-sessions/1_k9.jsonl" }, (p) => `<${p}>`).split("\n");
+		return (
+			twoHeads[0].startsWith("lane 'lane' in wave 'w'") &&
+			twoHeads[1].startsWith("  ") &&
+			!twoHeads[1].includes("resumes:") &&
+			twoHeads[2] === "  resumes: </w/k9-sessions/1_k9.jsonl>" &&
+			oneHead[1] === "  resumes: </w/k9-sessions/1_k9.jsonl>"
+		);
+	})(),
+);
+check(
+	"inspector sessions: a failed lane's session joins the transcript/err line; other lanes get their own line; none, no line",
+	(() => {
+		const failed = formatLaneInspector({ ...inspBase, status: st({ state: "failed", cause: "killed" }), sessionPath: "/w/w-sessions/1_lane.jsonl" }, (p) => `<${p}>`);
+		const running = formatLaneInspector({ ...inspBase, status: st({}), sessionPath: "/w/w-sessions/1_lane.jsonl" }, (p) => `<${p}>`);
+		const bare = formatLaneInspector({ ...inspBase, status: st({ state: "failed", cause: "killed" }) }, (p) => `<${p}>`);
+		return (
+			failed.endsWith("  transcript: </w/w-a.events.jsonl> · err: </w/w-a.err> · session: </w/w-sessions/1_lane.jsonl>") &&
+			running.endsWith("  session: </w/w-sessions/1_lane.jsonl>") &&
+			!running.includes("transcript:") &&
+			!bare.includes("session:")
+		);
+	})(),
+);
 
 
 // --- expandable collect blocks ------------------------------------------------

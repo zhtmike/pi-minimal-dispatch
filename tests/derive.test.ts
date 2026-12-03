@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type LaneRecord, type Manifest, deriveLane, deriveLanes, deriveTrace, finalAssistantText, groupAlive, laneEvents, liveUnsettledLanes, pidAlive, processStartId, readManifest, scanWaves, startIdBatch, startTokenFromStatLine, waveSlugsIn, waveTerminal, waitForTerminal, writeManifestAtomic } from "../src/derive.ts";
+import { type LaneRecord, type Manifest, deriveLane, deriveLanes, deriveTrace, finalAssistantText, groupAlive, laneEvents, liveUnsettledLanes, pidAlive, processStartId, readManifest, scanWaves, sessionDirFor, sessionParentOf, startIdBatch, startTokenFromStatLine, waveSlugsIn, waveTerminal, waitForTerminal, writeManifestAtomic, findSessionFiles } from "../src/derive.ts";
 import { parseEvents, parseEventsTail } from "../src/events.ts";
 
 let failures = 0;
@@ -558,6 +558,57 @@ fs.rmSync(workDir3, { recursive: true, force: true });
 		"scanWaves: a corrupt manifest is listed with its error, never dropped",
 		beta.ok === false && typeof beta.error === "string" && beta.error.length > 0,
 		JSON.stringify(beta),
+	);
+}
+
+// --- session files: where pi persists a lane, and what a fork records --------------
+
+{
+	check(
+		"sessionDirFor: <workDir>/<wave>-sessions",
+		sessionDirFor("/w", "wv") === path.join("/w", "wv-sessions"),
+		sessionDirFor("/w", "wv"),
+	);
+	const wd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-minimal-dispatch-sessions-"));
+	check("findSessionFiles: no session dir yet reads as none", findSessionFiles(wd, "wv", "docs").length === 0);
+	const sd = path.join(wd, "wv-sessions");
+	fs.mkdirSync(sd);
+	fs.mkdirSync(path.join(sd, "dir_docs.jsonl")); // a directory is not a session file
+	fs.writeFileSync(path.join(wd, "wv-docs.jsonl"), "elsewhere"); // the dir is the unit, not the workDir
+	const a = path.join(sd, "2026-12-03T09-05-00-000Z_docs.jsonl");
+	const b = path.join(sd, "2026-12-03T09-07-10-760Z_docs.jsonl");
+	fs.writeFileSync(b, "");
+	fs.writeFileSync(a, "");
+	fs.writeFileSync(path.join(sd, "2026-12-03T09-07-10-760Z_docs-2.jsonl"), ""); // a different lane, prefix-sharing the name
+	fs.writeFileSync(path.join(sd, "2026-12-03T09-07-10-760Z_other.jsonl"), "");
+	check(
+		"findSessionFiles: every *_<lane>.jsonl file in the dir, sorted; other lanes and directories excluded",
+		JSON.stringify(findSessionFiles(wd, "wv", "docs")) === JSON.stringify([a, b]) && findSessionFiles(wd, "wv", "other").length === 1 && findSessionFiles(wd, "wv", "do").length === 0,
+		JSON.stringify(findSessionFiles(wd, "wv", "docs")),
+	);
+	check("findSessionFiles: an unreadable dir throws its error, never reads as none", (() => {
+		const locked = path.join(wd, "locked-sessions");
+		fs.mkdirSync(locked);
+		fs.chmodSync(locked, 0o000);
+		let code: string | undefined;
+		try {
+			findSessionFiles(wd, "locked", "x");
+		} catch (e: any) {
+			code = e.code;
+		}
+		fs.chmodSync(locked, 0o755);
+		return code === "EACCES";
+	})());
+	fs.rmSync(wd, { recursive: true, force: true });
+	const forked = [
+		{ type: "session", version: 3, id: "k9-2", cwd: "/repo", parentSession: "/w/k9-sessions/2026-12-03T09-00-00-000Z_k9.jsonl" },
+		{ type: "turn_start" },
+	];
+	check(
+		"sessionParentOf: the session header's parentSession names the fork source; a fresh lane has none",
+		sessionParentOf(forked) === "/w/k9-sessions/2026-12-03T09-00-00-000Z_k9.jsonl" &&
+			sessionParentOf([{ type: "session", version: 3, id: "fresh", cwd: "/repo" }, { type: "turn_start" }]) === undefined &&
+			sessionParentOf([{ type: "turn_start" }]) === undefined,
 	);
 }
 
