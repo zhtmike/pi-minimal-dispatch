@@ -262,6 +262,10 @@ export type InspectorInput = {
 	trace: TraceSummary;
 	eventsPath: string;
 	errPath: string;
+	/** Present when the lane's persisted session file exists — the `pi --session` continuation pointer. */
+	sessionPath?: string;
+	/** The session this lane forked from (its events header's `parentSession`) — a continued lane. */
+	parentSession?: string;
 	/** Present when the collect artifact exists — content read by the glue. */
 	artifact?: { path: string; content: string };
 };
@@ -281,6 +285,7 @@ export function formatLaneInspector(l: InspectorInput, renderPath: PathRenderer)
 	if (s.spawnError !== undefined) head.push(`  spawn error: ${s.spawnError}`);
 
 	const out = [...head];
+	if (l.parentSession !== undefined) out.push(`  resumes: ${renderPath(l.parentSession)}`);
 	if (s.errTail !== undefined) out.push(`  err: ${s.errTail.replace(/\n/g, "\n    ")}`);
 	if (l.trace.tools.length > 0) {
 		out.push("  trace:");
@@ -301,7 +306,11 @@ export function formatLaneInspector(l: InspectorInput, renderPath: PathRenderer)
 	} else if (l.trace.lastText !== "") {
 		out.push(`  last text: ${snippet(l.trace.lastText)}`);
 	}
-	if (s.state === "failed") out.push(`  transcript: ${renderPath(l.eventsPath)} · err: ${renderPath(l.errPath)}`);
+	if (s.state === "failed") {
+		out.push(`  transcript: ${renderPath(l.eventsPath)} · err: ${renderPath(l.errPath)}${l.sessionPath !== undefined ? ` · session: ${renderPath(l.sessionPath)}` : ""}`);
+	} else if (l.sessionPath !== undefined) {
+		out.push(`  session: ${renderPath(l.sessionPath)}`);
+	}
 	return out.join("\n");
 }
 

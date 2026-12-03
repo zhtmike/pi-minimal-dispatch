@@ -24,7 +24,7 @@ The repo is dependency-free by design: no `node_modules`, no lockfile. CI
 - **Tests** runs on every push/PR to `main` — unit tests on node 22 and 24
   (zero-install, guards the `engines` floor), a typecheck of `src/index.ts`
   against the oldest pi this package claims (`@earendil-works/pi-coding-agent`
-  1.4.0 — the only compile-time coverage of the host-API boundary, since no
+  1.7.0 — the only compile-time coverage of the host-API boundary, since no
   unit test imports `index.ts`), and a `continue-on-error` canary typecheck
   against pi `latest`.
 - **Release** runs on pushing a `v*` tag. It refuses to publish unless the tag

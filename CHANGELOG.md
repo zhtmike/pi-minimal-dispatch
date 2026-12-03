@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.7.0 — 2026-12-03
+
+**Breaking: the pi floor is 1.7.0; the lane protocol persists sessions.**
+Every lane now runs `--mode json --session-dir <workDir>/<wave>-sessions
+--session-id <name> -ns` instead of `--no-session` — its session lands in
+the wave's own directory, under its slug, and `release` deletes that
+directory with the wave. A lane's name is its pi session id, so wave and
+lane slugs must now start **and end** alphanumeric (`foo-` is refused at
+the tool boundary — pi rejects the id otherwise); pi's one-line
+session-creation notice opens every fresh lane's `.err` and is not a fault.
+The floor buys the fixes a continued session
+depends on: failed session writes no longer leave entries that point at
+missing parents (1.5.0), aborted tool batches no longer leave calls without
+a result, and a model-restore failure is reported in every mode (1.6.0).
+CI typechecks against 1.7.0 (the `compat-latest-pi` canary stays); users
+below it run `pi update`.
+
+**`lanes[].resume` — continue a terminal lane from its persisted session.**
+A new wave's lane with `resume: "<wave>/<lane>"` forks that lane's session
+(`--fork`): the source lane's record, events and session stay untouched, the
+continued lane is an ordinary lane record of the new wave, and its brief is
+the follow-up prompt. `tools` is whatever the call passes; `model` omitted
+restores the source session's model, and a resumed lane without `model`
+counts as pinned to its source's for `maxDefaultLanes`. Refusals name their
+fix before anything spawns: a malformed value, an unknown wave or lane, a
+source still running (wait or kill first — a follow-up to a live lane is
+steering), no session file or several, a session recorded in another cwd.
+Resume before releasing the source wave; `/lanes <wave> <lane>` shows a
+continued lane's `resumes:` source and every spawned lane's `session:` path —
+`pi --session-dir <workDir>/<wave>-sessions --session <lane>` continues a
+lane by hand in the TUI. `lanes.lane` no longer wraps a bare string: pi
+coerces it into an array before the tool runs (≥ 1.5.0), and a non-array is
+refused.
+
+**The statusbar adopts the default workDir's waves at session start.** A
+session reopened in a new process (`pi --session`, `/resume` after an exit)
+now sees its live lanes in the footer without a `lanes` call — the same
+adoption bare `/lanes` already performs. An invalid config file surfaces
+at session start as well as at the next tool call.
+
 ## 0.6.0 — 2026-11-22
 
 **Breaking: the default lane is offline — `mcp` now defaults to `false`.**

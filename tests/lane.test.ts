@@ -5,6 +5,7 @@
  */
 
 import * as fs from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -26,12 +27,14 @@ import {
 	resolveExecutable,
 	resolveLaneFilter,
 	resolveWaitMode,
+	resolveResumes,
 	selectKillTargets,
 	toolEntries,
 	waveClaimedError,
 	writeInlineBriefs,
 } from "../src/lane.ts";
 import type { LaneParams } from "../src/lane.ts";
+import { processStartId, writeManifestAtomic } from "../src/derive.ts";
 import type { LaneRecord, WaveScan } from "../src/derive.ts";
 
 let failures = 0;
@@ -59,8 +62,9 @@ check("slugs: malformed listed per violation", throwsWith(() => assertSlugs("Bad
 	&& throwsWith(() => assertSlugs("ok", ["a".repeat(65)]), "lane 'aaaa"));
 check("slugs: duplicates reported even when well-formed", throwsWith(() => assertSlugs("w", ["lane", "lane"]), "duplicate lane 'lane'"));
 check(
-	"slugs: the refusal spells the shape and the leading-alphanumeric rule",
-	throwsWith(() => assertSlugs("-lead", ["ok"]), "must start alphanumeric") &&
+	"slugs: the refusal spells the shape and the start/end-alphanumeric rule",
+	throwsWith(() => assertSlugs("-lead", ["ok"]), "must start and end alphanumeric") &&
+		throwsWith(() => assertSlugs("trail-", ["docs-"]), "wave 'trail-', lane 'docs-'") &&
 		throwsWith(() => assertSlugs("Bad_Slug", []), "lowercase letters/digits with hyphens inside"),
 );
 
@@ -135,35 +139,43 @@ else process.env.PATH = prevPath;
 // --- buildLaneArgs ----------------------------------------------------------
 
 const cfg = { piBin: "pi" };
+const SD = "/w/wv-sessions";
 const lane = { name: "x", briefPath: "b.md", model: "m1", thinking: "high", deadlineSec: 42, tools: "read,bash", noExtensions: true, mcp: false };
-const args = buildLaneArgs(lane, cfg, 42, 5);
+const args = buildLaneArgs(lane, cfg, 42, 5, SD);
 check(
-	"argv: -k grace, deadline, fixed protocol, flags, resolved brief",
+	"argv: -k grace, deadline, fixed protocol (session dir + id under the slug), flags, resolved brief",
 	args[0] === "-k" && args[1] === "5" && args[2] === "42" && args[3] === "pi" &&
-		args.slice(4, 8).join(" ") === "--mode json --no-session -ns" &&
+		args.slice(4, 11).join(" ") === `--mode json --session-dir ${SD} --session-id x -ns` &&
+		!args.includes("--no-session") &&
 		args.includes("-ne") && args.includes("--tools") && args[args.indexOf("--tools") + 1] === "read,bash" &&
 		args.includes("--no-mcp") && args.includes("--model") && args[args.indexOf("--model") + 1] === "m1" &&
 		args.includes("--thinking") && args[args.indexOf("--thinking") + 1] === "high" &&
 		args[args.length - 1] === `@${path.resolve("b.md")}`,
 	JSON.stringify(args),
 );
-const bare = buildLaneArgs({ name: "x", briefPath: "b.md" }, cfg, 900, 5);
+const bare = buildLaneArgs({ name: "x", briefPath: "b.md" }, cfg, 900, 5, SD);
 check(
-	"argv: omitted tools defaults to the read-only allowlist; omitted mcp spawns offline (--no-mcp)",
-	bare[bare.indexOf("--tools") + 1] === "read,grep,find,ls" && bare.includes("--no-mcp") && bare.length === 12,
+	"argv: omitted tools defaults to the read-only allowlist; omitted mcp spawns offline (--no-mcp); no fork flag",
+	bare[bare.indexOf("--tools") + 1] === "read,grep,find,ls" && bare.includes("--no-mcp") && !bare.includes("--fork") && bare.length === 15,
 	JSON.stringify(bare),
 );
-const online = buildLaneArgs({ name: "x", briefPath: "b.md", mcp: true }, cfg, 900, 5);
+const online = buildLaneArgs({ name: "x", briefPath: "b.md", mcp: true }, cfg, 900, 5, SD);
 check(
 	"argv: mcp:true drops --no-mcp (explicit opt-in)",
 	!online.includes("--no-mcp"),
 	JSON.stringify(online),
 );
-const both = buildLaneArgs({ name: "x", briefPath: "b.md", model: "m1:low", thinking: "high" }, cfg, 900, 5);
+const both = buildLaneArgs({ name: "x", briefPath: "b.md", model: "m1:low", thinking: "high" }, cfg, 900, 5, SD);
 check(
 	"argv: thinking passes through beside a `:level` model suffix (pi resolves precedence)",
 	both[both.indexOf("--model") + 1] === "m1:low" && both[both.indexOf("--thinking") + 1] === "high",
 	JSON.stringify(both),
+);
+const forked = buildLaneArgs({ name: "x", briefPath: "b.md" }, cfg, 900, 5, SD, "/src/2026-12-03T09-07-10-760Z_x.jsonl");
+check(
+	"argv: a continued lane forks its source right after the session flags, before -ns",
+	forked.slice(6, 13).join(" ") === `--session-dir ${SD} --session-id x --fork /src/2026-12-03T09-07-10-760Z_x.jsonl -ns`,
+	JSON.stringify(forked),
 );
 check(
 	"child env: carries the lane marker over the parent env",
@@ -361,29 +373,19 @@ check(
 		return sub.length === 2 && sub[0] === fl[0] && sub[1] === fl[2];
 	})(),
 );
-check(
-	"lane filter: a bare string is wrapped (model-shape coercion)",
-	(() => {
-		const sub = resolveLaneFilter(fl, "beta")!;
-		return sub.length === 1 && sub[0] === fl[1];
-	})(),
-);
 check("lane filter: duplicates name a lane once", resolveLaneFilter(fl, ["beta", "beta"])!.length === 1);
 check(
 	"lane filter: unknown slug error lists the wave's valid lanes",
 	throwsWith(() => resolveLaneFilter(fl, ["alpha", "nope"]), "unknown lane 'nope'") &&
 		throwsWith(() => resolveLaneFilter(fl, ["alpha", "nope"]), "valid lanes: alpha, beta, gamma"),
 );
-check(
-	"lane filter: a bare unknown string lists valid lanes too",
-	throwsWith(() => resolveLaneFilter(fl, "nope"), "valid lanes: alpha, beta, gamma"),
-);
 check("lane filter: empty array is rejected, never a silent no-op", throwsWith(() => resolveLaneFilter(fl, []), "at least one lane"));
 check(
 	"lane filter: non-array shapes are boundary errors, not raw TypeErrors",
-	throwsWith(() => resolveLaneFilter(fl, null as unknown as string[]), "must be a lane name or an array") &&
-		throwsWith(() => resolveLaneFilter(fl, { name: "alpha" } as unknown as string[]), "must be a lane name or an array") &&
-		throwsWith(() => resolveLaneFilter(fl, ["alpha", 5] as unknown as string[]), "must be a lane name or an array"),
+	throwsWith(() => resolveLaneFilter(fl, null as unknown as string[]), "must be an array of lane names") &&
+		throwsWith(() => resolveLaneFilter(fl, "alpha" as unknown as string[]), "must be an array of lane names") &&
+		throwsWith(() => resolveLaneFilter(fl, { name: "alpha" } as unknown as string[]), "must be an array of lane names") &&
+		throwsWith(() => resolveLaneFilter(fl, ["alpha", 5] as unknown as string[]), "must be an array of lane names"),
 );
 
 // --- assertBriefTools ------------------------------------------------------
@@ -481,6 +483,116 @@ check("briefs: an inline-brief lane needs no file", missingBriefs([{ name: "i", 
 			throwsWith(() => writeInlineBriefs("wv", [L("docs", { brief: "x" })], notDir), "nothing spawned, the wave slug was freed"),
 	);
 	fs.rmSync(wl, { recursive: true, force: true });
+}
+
+// --- resolveResumes: the continue refusals -------------------------------------
+
+{
+	const wd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-minimal-dispatch-resume-"));
+	const sd = path.join(wd, "src-sessions");
+	fs.mkdirSync(sd);
+	const dead = spawnSync("sh", ["-c", "exit 0"]);
+	const live = spawn("sh", ["-c", "sleep 30"]);
+	await new Promise((r) => setTimeout(r, 200));
+	const eventsOf = (name: string, settled: boolean) => {
+		const p = path.join(wd, `src-${name}.events.jsonl`);
+		fs.writeFileSync(p, JSON.stringify({ type: "session", id: name }) + "\n" + (settled ? JSON.stringify({ type: "agent_settled", aborted: false }) + "\n" : ""));
+		return p;
+	};
+	const rec = (name: string, over: Partial<LaneRecord>): LaneRecord => ({
+		name, briefPath: "/dev/null", eventsPath: eventsOf(name, name !== "run"), errPath: path.join(wd, `src-${name}.err`),
+		pid: dead.pid, processStart: null, startedAt: new Date().toISOString(), deadlineSec: 900, spawned: true, ...over,
+	});
+	const sessionFile = (lane: string, cwd: string, stamp = "2026-12-03T09-07-10-760Z") => {
+		const p = path.join(sd, `${stamp}_${lane}.jsonl`);
+		fs.writeFileSync(p, JSON.stringify({ type: "session", version: 3, id: lane, timestamp: stamp, cwd }) + "\n");
+		return p;
+	};
+	const okFile = sessionFile("ok", process.cwd());
+	const plainFile = sessionFile("plain", process.cwd());
+	sessionFile("multi", process.cwd(), "2026-12-03T09-00-00-000Z");
+	sessionFile("multi", process.cwd(), "2026-12-03T09-05-00-000Z");
+	sessionFile("far", "/elsewhere");
+	writeManifestAtomic({
+		version: 1, wave: "src", workDir: wd, createdAt: new Date().toISOString(),
+		lanes: [
+			rec("ok", { model: "m1" }),
+			rec("plain", {}),
+			rec("run", { pid: live.pid, processStart: processStartId(live.pid!) }),
+			rec("nosess", {}),
+			rec("multi", {}),
+			rec("far", {}),
+			rec("unborn", { spawned: false, spawnError: "ENOENT pi" }),
+		],
+	});
+	const R = (name: string, resume?: string): LaneParams => ({ name, briefPath: "b.md", ...(resume !== undefined ? { resume } : {}) });
+	const refusal = (resume: string): string => {
+		try {
+			resolveResumes([R("a", resume)], wd);
+			return "";
+		} catch (e: any) {
+			return e.message;
+		}
+	};
+	const src = resolveResumes([R("a", "src/ok"), R("b", "src/plain"), R("c")], wd);
+	check(
+		"resolveResumes: a continued lane maps to its source session file and the source's model pin; an unpinned source stays unpinned; fresh lanes are absent",
+		src.get("a")?.path === okFile && src.get("a")?.model === "m1" && src.get("b")?.path === plainFile && src.get("b")?.model === undefined && !src.has("c") && src.size === 2,
+		JSON.stringify([...src]),
+	);
+	check(
+		"resolveResumes (1): malformed values name the expected shape",
+		refusal("ok").includes("lane 'a': resume 'ok' — expected '<wave>/<lane>' with kebab-case slugs") &&
+			refusal("src/ok/extra").includes("expected '<wave>/<lane>'") &&
+			refusal("Bad/ok").includes("expected '<wave>/<lane>'"),
+	);
+	check(
+		"resolveResumes (2): an unknown wave is the unknown-wave refusal, listing live waves",
+		refusal("nope/ok").includes("lane 'a': resume 'nope/ok' — unknown wave 'nope'") && refusal("nope/ok").includes("live waves: src"),
+		refusal("nope/ok"),
+	);
+	check(
+		"resolveResumes (3): an unknown lane lists the wave's lanes",
+		refusal("src/nolane").includes("unknown lane 'nolane' in wave 'src' — valid lanes: ok, plain, run, nosess, multi, far, unborn"),
+		refusal("src/nolane"),
+	);
+	check(
+		"resolveResumes (4): a running source is refused — wait or kill first",
+		refusal("src/run").includes("lane 'src/run' is running — wait or kill first"),
+		refusal("src/run"),
+	);
+	check(
+		"resolveResumes (5): no session file names the dir and the causes; a never-spawned source reads the same",
+		refusal("src/nosess").includes(`no session file for 'src/nosess' in ${sd} — dispatched before sessions were persisted, killed before the first write, or its session files were deleted by hand`) &&
+			refusal("src/unborn").includes("no session file for 'src/unborn'"),
+		refusal("src/nosess"),
+	);
+	check(
+		"resolveResumes (6): several matching files fail closed, naming them",
+		refusal("src/multi").includes("2 session files match (") && refusal("src/multi").includes("keep exactly one"),
+		refusal("src/multi"),
+	);
+	check(
+		"resolveResumes (7): a session recorded in another cwd names the directory to run from",
+		refusal("src/far").includes("that session was recorded in /elsewhere — run from there"),
+		refusal("src/far"),
+	);
+	check(
+		"resolveResumes: refusals aggregate across lanes into one error, one line each",
+		(() => {
+			try {
+				resolveResumes([R("a", "ok"), R("b", "src/run"), R("c", "src/ok")], wd);
+				return false;
+			} catch (e: any) {
+				const lines = e.message.split("\n");
+				return lines.length === 2 && lines[0].startsWith("lane 'a':") && lines[1].startsWith("lane 'b':");
+			}
+		})(),
+	);
+	try {
+		live.kill("SIGKILL");
+	} catch {}
+	fs.rmSync(wd, { recursive: true, force: true });
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
@@ -635,6 +747,21 @@ check(
 	} catch (e: any) {
 		check("assertDefaultLaneCap: zero incoming default-tier lanes never refuses, no census run", false, e.message);
 	}
+	// A resumed lane without `model` counts as pinned to its source's pin — never wider than the source tier.
+	const resumed = new Map([["r", { path: "/w/src-sessions/1_ok.jsonl", model: "zai/glm-5.3-flash" }]]);
+	try {
+		assertDefaultLaneCap({ cap: 1, existing: () => existing, provider: "zai", model: "glm-5.3", incoming: [lp("r")], resumes: resumed });
+		check("assertDefaultLaneCap: a resumed lane without model counts as its source's pin (other tier → passes)", true);
+	} catch (e: any) {
+		check("assertDefaultLaneCap: a resumed lane without model counts as its source's pin (other tier → passes)", false, e.message);
+	}
+	check(
+		"assertDefaultLaneCap: a source pinned to the default model still counts its resumed lane",
+		throwsWith(
+			() => assertDefaultLaneCap({ cap: 2, existing: () => existing, provider: "zai", model: "glm-5.3", incoming: [lp("r")], resumes: new Map([["r", { path: "/s.jsonl", model: "zai/glm-5.3" }]]) }),
+			"r (this wave)",
+		),
+	);
 }
 
 console.log(failures === 0 ? "\nall passed" : `\n${failures} FAILED`);

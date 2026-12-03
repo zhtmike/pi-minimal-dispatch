@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - run: npm install --no-save --no-package-lock --ignore-scripts typescript@7.0.2 @types/node@24 @earendil-works/pi-coding-agent@1.4.0 @earendil-works/pi-ai@1.4.0
+      - run: npm install --no-save --no-package-lock --ignore-scripts typescript@7.0.2 @types/node@24 @earendil-works/pi-coding-agent@1.7.0 @earendil-works/pi-ai@1.7.0
       - run: npx tsc --noEmit
 
   # Forward canary: same typecheck but pi@latest — surfaces host drift before it

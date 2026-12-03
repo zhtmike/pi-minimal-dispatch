@@ -12,17 +12,20 @@ schema prose.
 ## `dispatch`
 
 Spawns a wave and returns in under a second. Lanes run
-`<timeoutBin> -k <graceSec> <deadlineSec> <piBin> --mode json --no-session -ns [flags] @<brief>`
-detached — the `--mode json --no-session -ns` triple is the fixed lane
-protocol (fresh process, JSON event stream, skills never loaded); `-k`
+`<timeoutBin> -k <graceSec> <deadlineSec> <piBin> --mode json --session-dir <workDir>/<wave>-sessions --session-id <name> [--fork <source>] -ns [flags] @<brief>`
+detached — the `--mode json --session-dir … --session-id … -ns` core is the
+fixed lane protocol (fresh process, JSON event stream, every lane's session
+persisted under its slug, skills never loaded); `-k`
 escalates a caught SIGTERM to SIGKILL so a stalled dispose cannot outlive
-the leash. Events stream to `<workDir>/<wave>-<name>.events.jsonl`.
+the leash. Events stream to `<workDir>/<wave>-<name>.events.jsonl`; sessions
+persist to `<workDir>/<wave>-sessions/<timestamp>_<name>.jsonl` — the
+directory is created at dispatch and deleted by `release`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `wave` | string | — | Wave slug: `kebab-case`, max 64 chars, must not exist in `workDir` |
+| `wave` | string | — | Wave slug: `kebab-case`, max 64 chars, starting and ending alphanumeric, must not exist in `workDir` |
 | `lanes` | array | — | One entry per lane (min 1); lane slugs unique within the wave |
-| `lanes[].name` | string | — | Lane slug: `kebab-case`, max 64 chars |
+| `lanes[].name` | string | — | Lane slug: `kebab-case`, max 64 chars, starting and ending alphanumeric — it is the lane's pi session id |
 | `lanes[].brief` | string? | — | Inline alternative to `briefPath` — the lane's entire prompt (non-empty); exactly one of `brief` or `briefPath`. Written to `<workDir>/<wave>-<name>-brief.md` after every lane validates and after the atomic slug claim — a claimed slug refuses before any file is touched, and a failed write rolls the claim back (nothing spawned, slug freed) — and the manifest records the written path as `briefPath` |
 | `lanes[].briefPath` | string? | — | Path to the lane's brief file (its `@file` prompt); exactly one of `briefPath` or `brief`. Briefs are written before the wave is claimed and the workDir is shared across concurrent sessions in the same directory, so brief paths at its root collide — park each session's briefs under its own subdirectory (e.g. `.pi/work/s/<session-id>/`) |
 | `lanes[].model` | string? | pi default | Pin a model id; omitted: pi's **configured default model** — not the dispatcher session's active model. Accepts pi's `id:thinking` suffix (e.g. `zai/glm-4.6:high`); valid ids: `pi --list-models` |
@@ -31,7 +34,8 @@ the leash. Events stream to `<workDir>/<wave>-<name>.events.jsonl`.
 | `lanes[].tools` | string? | `read,grep,find,ls` | Tool allowlist for `--tools` — plain names or `*` patterns; no `+name`/`-name` modifiers, no shell quoting, not empty. Role shapes: research+web `read,grep,find,ls,codemode` (`mcp:true`); verification `read,grep,find,ls,bash` (runs tests, edits nothing); implementation `read,grep,find,ls,bash,edit,write` (`+ codemode`, `mcp:true` when it needs online resources). bash can still invoke git — and can write anywhere the dispatcher can: don't grant it to read-only lanes in a shared checkout; give write-capable lanes a scratch dir outside the repo. With MCP enabled, reach requires `codemode` or `tool_search` here — see [MCP and web reach](#mcp-and-web-reach) |
 | `lanes[].noExtensions` | boolean? | false | Drop all extensions incl. MCP (passes `-ne`) |
 | `lanes[].mcp` | boolean? | `false` (offline) | Set `true` to connect MCP servers (`false` passes `--no-mcp` — no MCP servers connect). With MCP enabled, `tools` must name `codemode` or `tool_search` or the call is rejected — servers connecting alone never declares MCP tools to the lane |
-| `workDir` | string? | `workDir` config (`.pi/work`) | Directory for the wave's files — briefs, events, artifacts, manifest |
+| `lanes[].resume` | string? | — | `"<wave>/<lane>"` — continue that terminal lane's persisted session: this lane forks it (`--fork`), so the source lane's record, events and session stay untouched, and its brief is the follow-up prompt — the first user message after the forked history. `tools` is whatever the call passes (pi restores transcript tool state only for default-tool sessions, so an explicit allowlist is authoritative); `model` omitted → pi restores the source session's model (a restore failure lands in the lane's `.err`). Refused before the slug is claimed, nothing spawned: malformed value · unknown wave · unknown lane · a source still `running`/`starting` (wait or kill first — a follow-up to a live lane is steering) · no session file (never spawned, killed before the first write, or deleted by hand) · several matching files · a session recorded in another cwd (run from there) |
+| `workDir` | string? | `workDir` config (`.pi/work`) | Directory for the wave's files — briefs, events, sessions, artifacts, manifest |
 
 **Result:** text summary plus `structuredContent` — `{ wave, manifestPath, lanes[] }`
 with each lane's pid, paths, and deadline. The text ends with a one-line
@@ -57,7 +61,8 @@ or an empty list) · a lane with `mcp: true` whose `tools` names neither
 `bash`/`sh`/`shell`/`zsh`
 block while its lane's `tools` grants no `bash` (grant `bash` or unfence — quoted
 output belongs in a `text` fence) · wave slug already exists · `timeoutBin`/`piBin`
-not found on `PATH` · the default-model lane cap would be exceeded (`maxDefaultLanes`; lanes named).
+not found on `PATH` · a `resume` that refuses (see its row) · the default-model
+lane cap would be exceeded (`maxDefaultLanes`; lanes named).
 An inline-brief write failure rolls the slug claim back (nothing spawned,
 slug freed), naming the lane and the path; an empty `brief` validates as
 neither and refuses with `briefPath`.
@@ -108,7 +113,7 @@ fresh one after the dispatcher exited — sees the same truth.
 |---|---|---|---|
 | `wave` | string | — | Wave slug |
 | `action` | string? | `"status"` | `"status"` \| `"wait"` \| `"kill"` \| `"collect"` \| `"release"` |
-| `lane` | string[]? | — | `kill`/`collect` only: target exactly the named lanes. Unknown slug → error listing the wave's lanes; a bare string is wrapped (min 1 name) |
+| `lane` | string[]? | — | `kill`/`collect` only: target exactly the named lanes. Unknown slug → error listing the wave's lanes (min 1 name) |
 | `waitMode` | `"all"\|"hold"\|"any"`? | `"all"` | `wait` only: `hold` blocks until every lane is terminal (sits out already-known failures while siblings finish); `any` returns at the first terminal lane — the returned status table is unchanged |
 | `waitSec` | number? | `300` | `wait` only: max seconds to hold the call open (1–3600) |
 | `inlineMaxBytes` | integer? | `0` | `collect` only: inline each non-suspect lane's artifact content after its line when the artifact is ≤ N bytes (0 = never inline) |
@@ -133,15 +138,15 @@ Per-lane `structuredContent` entries. Note: `settled` only means the
 | `state` | string | `starting` \| `running` \| `settled` \| `failed` |
 | `cause` | string? | for `failed`: `spawn` · `killed` · `deadline` · `crashed` (a death after the deadline is `deadline` even when the process crashed) |
 | `overdue` | boolean? | alive past its deadline (leash misfire) — informational |
-| `turns` | number | turn count so far |
-| `usage` | object | run totals summed over assistant messages: `{input, output, cacheRead, cacheWrite, cost}` |
+| `turns` | number | turn count so far — a continued lane counts its own process, never the forked history |
+| `usage` | object | run totals summed over this process's assistant messages: `{input, output, cacheRead, cacheWrite, cost}` — a continued lane's forked history is context, not usage |
 | `model` | string? | model answering the last assistant message; earlier, the model from the lane's assistant `message_start` (pi sets it when generation begins); before that, the pinned model with pi's `:thinking` suffix split off (last colon, valid level word only). `undefined` only pre-generation on a lane that pins no model |
 | `thinkingLevel` | string? | thinking level of the last assistant message (`off`–`max`); until the first message_end, the pinned level — explicit `thinking` over the model's `:level` suffix (`message_start` carries no level, so a pinned one stays) |
 | `stopReason` | string? | last assistant stop reason (`stop` is clean) |
 | `lastEventAgeSec` | number? | seconds since the events file last grew — the stuck-lane signal |
 | `inflightTool` | string? | the lane's current tool — the latest `tool_execution_start` with no matching `_end` (`_start` carries no timestamp, so no tool age is derivable) |
 | `spawnError` | string? | why a `spawn`-failed lane never started |
-| `errTail` | string? | last ≤5 `.err` lines for `crashed` lanes, each width-capped — a corrupt transcript names its parse error here and the lane derives `failed`/`crashed` (fail-soft per lane: kill, collect, and release stay available for the wave) |
+| `errTail` | string? | last ≤5 `.err` lines for `crashed` lanes, each width-capped — a fresh lane's `.err` opens with pi's one-line session-creation notice (`Warning: No project session found with id …; creating a new session with that id.`), which is not a fault; a corrupt transcript names its parse error here and the lane derives `failed`/`crashed` (fail-soft per lane: kill, collect, and release stay available for the wave) |
 
 ### `wait`
 
@@ -255,7 +260,10 @@ each spawned lane's artifact exists.
 
 Cleanup as a tool boundary: deletes exactly the wave's manifest-enumerated
 files (brief, events, `.err`), its collect artifacts (`<wave>-<name>.md`),
-and the manifest itself — nothing else, no globs. Files already deleted
+and the manifest itself — nothing else, no globs — then the wave's session
+dir `<workDir>/<wave>-sessions/`, recursively: the directory dispatch
+created and pi alone wrote into. Its path joins `deleted` when it existed,
+else counts `absent`. Files already deleted
 among the enumerated set are tolerated (idempotent). Result:
 `{ wave, deleted[], absent }`.
 
@@ -283,7 +291,11 @@ The events file `<wave>-<name>.events.jsonl` is pi's documented JSON event
 stream (pi's JSON event-stream docs are its canonical reference) and holds
 the lane's full transcript — every assistant message and tool result — until
 `release` deletes it. A failed lane (deadline, killed, crashed) therefore
-loses nothing that reached the stream: salvage it by dispatching a cheap
+loses nothing that reached the stream: continue it — a new wave's lane with
+`resume: "<wave>/<lane>"` forks its persisted session, context intact, and
+takes a follow-up brief (resume before releasing the source wave: release
+deletes the session dir; dispatch from the lane's original cwd: the forked
+context holds paths relative to it) — or salvage it by dispatching a cheap
 reader lane whose brief points at the events file, or grep it by hand.
 `collect`'s artifact is the **last** assistant message only — for a failed
 lane it is a fragment, not the findings; treat it as suspect.
@@ -304,7 +316,10 @@ sessions see status through the tool alone.
 ### Status bar
 
 While any tracked lane runs — or has failed and the wave is not yet
-released — the footer shows one line. Segments sit in a fixed order,
+released — the footer shows one line. A session starting in a new process
+(`pi --session`, `/resume` after an exit) adopts the default workDir's waves
+at start — live lanes reach the footer without a `lanes` call; a custom
+workDir is adopted by the first call that names it. Segments sit in a fixed order,
 empty ones dropped: `[telemetry | running-count] · [idle/overdue badge] ·
 [failed badge] · [settled/failed counts]`.
 
@@ -339,7 +354,10 @@ Three forms:
   collected`); running lanes show the live trace — tool names with
   one-line 80-char argument snippets, the open tool marked in flight,
   the last assistant text; failed lanes show cause, `.err` tail, and
-  transcript/err paths.
+  transcript/err paths. A continued lane shows `resumes: <source session
+  file>`; a spawned lane whose session file exists shows `session: <path>` —
+ continue a lane by hand in the TUI with
+  `pi --session-dir <workDir>/<wave>-sessions --session <lane>`.
 
 Failed lanes in the wave table also list their transcript and `.err`
 paths, clickable when the terminal proves capable (pi's own OSC 8 gate —
@@ -363,9 +381,10 @@ TUI — zero model tokens.
 
 ## Configuration
 
-The lane protocol itself is fixed — every lane runs `--mode json --no-session
--ns` (fresh process, JSON event stream, skills unloaded) — while every
-**variable** knob is configurable. JSON files, later wins:
+The lane protocol itself is fixed — every lane runs `--mode json --session-dir
+<workDir>/<wave>-sessions --session-id <name> -ns` (fresh process, JSON event
+stream, session persisted, skills unloaded) — while every **variable** knob
+is configurable. JSON files, later wins:
 
 1. defaults (documented in the tables above)
 2. `<agent-dir>/pi-minimal-dispatch.json` — user level (`~/.pi/agent`, or `$PI_CODING_AGENT_DIR`)
@@ -389,7 +408,8 @@ The lane protocol itself is fixed — every lane runs `--mode json --no-session
 }
 ```
 
-Invalid files fail loudly at the next tool call: the error names the file and
+Invalid files fail loudly at session start (the statusbar's wave adoption
+reads the config) and at the next tool call: the error names the file and
 the valid keys/values. Unknown keys are rejected.
 
 ### The default-model lane cap (`maxDefaultLanes`)
@@ -397,7 +417,11 @@ the valid keys/values. Unknown keys are rejected.
 A lane resolves to the default model when its `model` pin is omitted, or —
 with pi's `defaultProvider`/`defaultModel` both set — equals `provider/model`
 (`:level` suffix stripped; a bare id compares against `defaultModel` alone).
-With either setting unset, explicit pins never count. The census counts live
+With either setting unset, explicit pins never count. A lane that resumes a
+source without pinning `model` counts, at dispatch time, as pinned to the
+source lane's `model` (an unpinned source stays default tier); the census of
+already-running lanes reads each record's own `model`, so such a lane counts
+as default tier there. The census counts live
 lanes (pid alive by start token, transcript not settled) across every
 `*-manifest.json` in the target `workDir` — a dead dispatcher's lanes still
 count, a settled-but-unreleased wave does not, other workDirs are invisible.
