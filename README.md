@@ -125,8 +125,9 @@ blocks; waiting is the bounded `wait` call) live in the schemas — the
   under a per-session subdirectory (.pi/work/s/<session-id>/ — your session
   id where the harness exposes it, else any unique per-session marker).
 - Tier the lane to the job — mechanical recon and investigation on a cheap
-  fast model (pin `model`, add `thinking`), judgment and verdict work on
-  the strong model. Shape `tools` to the role: verification lanes take
+  fast model (pin `model`, add `thinking` — or make that model the config's
+  `defaultLaneModel` and pin only the exceptions), judgment and verdict work
+  on the strong model. Shape `tools` to the role: verification lanes take
   bash (run tests, edit nothing), implementation lanes take
   bash/edit/write, and any lane needing online resources takes
   `mcp: true` + `codemode`. Name the covering tests in the brief — a lane
@@ -156,11 +157,11 @@ Rules and examples: [MCP and web reach](docs/api.md#mcp-and-web-reach).
 
 ## Configuration
 
-The lane protocol is fixed; every variable knob — deadlines, kill
-grace, poll interval, working directory, binaries — is configurable via
-user or project JSON, merged defaults → user → project → per-call
-parameters. Invalid files fail loudly. Full table and precedence rules:
-[docs/api.md](docs/api.md#configuration).
+The lane protocol is fixed; every variable knob — deadlines, default lane
+model, kill grace, poll interval, working directory, binaries — is
+configurable via user or project JSON, merged defaults → user → project →
+per-call parameters. Invalid files fail loudly. Full table and precedence
+rules: [docs/api.md](docs/api.md#configuration).
 
 ## Status bar & `/lanes`
 

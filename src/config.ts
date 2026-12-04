@@ -28,6 +28,12 @@ export type DispatchConfig = {
 	 * inherited), running plus the new wave. Absent = no cap.
 	 */
 	maxDefaultLanes?: number;
+	/**
+	 * The model pin a lane spawns with when it omits `model` — `lanes[].model`
+	 * syntax (id, optional `:thinking`). A lane resuming a session without a
+	 * pin keeps its source's model. Absent: pi's configured default.
+	 */
+	defaultLaneModel?: string;
 };
 
 export const DEFAULT_CONFIG: DispatchConfig = {
@@ -38,6 +44,7 @@ export const DEFAULT_CONFIG: DispatchConfig = {
 	piBin: "pi",
 	timeoutBin: "timeout",
 	maxDefaultLanes: undefined, // the key must be known here for config files to set it
+	defaultLaneModel: undefined,
 };
 
 const CONFIG_NAME = "pi-minimal-dispatch.json";
