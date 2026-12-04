@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.1 — 2026-12-04
+
+**`defaultLaneModel` — the model a lane runs on when it pins none.** A new
+config key (user or project `pi-minimal-dispatch.json`, unset by default)
+holds the pin a lane spawns with when it omits `lanes[].model` — the
+parameter's own syntax, `id` with an optional `:thinking` suffix. The
+effective pin (the lane's own, else the key) is what the lane spawns with,
+what the manifest records, and what `maxDefaultLanes` counts: with the key
+on a non-default model, an unpinned lane stops counting against the cap. A
+lane that `resume`s a session without a pin is not covered — it continues
+on its source session's model, as before. Unset, an omitted pin still runs
+pi's configured default model. The value is not validated at dispatch: an
+unknown id fails the lane at startup with pi's `Model "…" not found`, as an
+explicit pin would.
+
 ## 0.7.0 — 2026-12-03
 
 **Breaking: the pi floor is 1.7.0; the lane protocol persists sessions.**

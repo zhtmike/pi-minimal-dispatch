@@ -304,6 +304,20 @@ export function resolveResumes(lanes: LaneParams[], workDir: string): Map<string
 }
 
 /**
+ * Give config's `defaultLaneModel` to every lane that pins no `model` — except
+ * a lane resuming a session: its fork restores the source's own model, and a
+ * continuation is never re-tiered. Runs after `resolveResumes` and before the
+ * default-model cap and the slug claim, so the cap, the manifest and the spawn
+ * argv all read one effective pin. An unset key leaves every lane as passed.
+ */
+export function applyDefaultLaneModel(lanes: LaneParams[], cfg: Pick<DispatchConfig, "defaultLaneModel">, resumes: ReadonlyMap<string, ResumeSource>): void {
+	if (cfg.defaultLaneModel === undefined) return;
+	for (const lane of lanes) {
+		if (!lane.model && !resumes.has(lane.name)) lane.model = cfg.defaultLaneModel;
+	}
+}
+
+/**
  * Build the lane argv: `timeout -k <graceSec> <deadlineSec> pi --mode json
  * --session-dir <dir> --session-id <name> [--fork <source>] -ns [flags] @<brief>`.
  * The json/session/-ns core is the fixed lane protocol (lanes never load skills;

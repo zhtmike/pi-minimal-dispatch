@@ -92,6 +92,21 @@ check(
 fs.writeFileSync(path.join(project, ".pi/pi-minimal-dispatch.json"), JSON.stringify({ deadlineSec: 60 }));
 check("agent value stands when the project file omits the key", loadConfig(project).maxDefaultLanes === 3);
 
+// --- defaultLaneModel: unset by default; string rule; later layer wins --------
+
+check("defaultLaneModel absent in both files loads as undefined", loadConfig(project).defaultLaneModel === undefined);
+fs.writeFileSync(path.join(agentDir, "pi-minimal-dispatch.json"), JSON.stringify({ maxDefaultLanes: 3, defaultLaneModel: "zai/glm-5.3-flash" }));
+check("defaultLaneModel set in the agent file loads", loadConfig(project).defaultLaneModel === "zai/glm-5.3-flash");
+fs.writeFileSync(path.join(project, ".pi/pi-minimal-dispatch.json"), JSON.stringify({ deadlineSec: 60, defaultLaneModel: "zai/glm-5.3-flash:high" }));
+check(
+	"defaultLaneModel in the project file overrides the agent file, `:level` suffix whole",
+	loadConfig(project).defaultLaneModel === "zai/glm-5.3-flash:high",
+);
+fs.writeFileSync(path.join(agentDir, "pi-minimal-dispatch.json"), JSON.stringify({ defaultLaneModel: "" }));
+check("empty defaultLaneModel errors naming the key", throwsWith(() => loadConfig(project), "defaultLaneModel"));
+fs.writeFileSync(path.join(agentDir, "pi-minimal-dispatch.json"), JSON.stringify({ defaultLaneModel: 5 }));
+check("non-string defaultLaneModel errors naming the key", throwsWith(() => loadConfig(project), "defaultLaneModel"));
+
 if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
 fs.rmSync(tmp, { recursive: true, force: true });

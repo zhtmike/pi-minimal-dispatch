@@ -9,6 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+	applyDefaultLaneModel,
 	assertActionParams,
 	assertBriefTools,
 	assertBriefXor,
@@ -698,6 +699,59 @@ check(
 	"isDefaultModelPin: either setting empty → explicit pins never count, omitted still do",
 	!isDefaultModelPin("glm-5.3", undefined, "glm-5.3") && !isDefaultModelPin("glm-5.3", "zai", undefined) && !isDefaultModelPin("zai/glm-5.3", "", "glm-5.3") && isDefaultModelPin(undefined, undefined, undefined),
 );
+
+// --- applyDefaultLaneModel: config's pin for an omitted `model` ------------------
+
+{
+	const KEY = "zai/glm-5.3-flash:max";
+	const lp = (name: string, extra: Partial<LaneParams> = {}): LaneParams => ({ name, briefPath: `/tmp/${name}.md`, ...extra });
+	const src = (file: string, model?: string) => ({ path: `/w/w-sessions/${file}`, ...(model !== undefined ? { model } : {}) });
+	const resumes = new Map([
+		["cont", src("1_a.jsonl", "zai/glm-5.3-flash")],
+		["cont-default", src("1_b.jsonl")],
+		["cont-pinned", src("1_c.jsonl", "zai/glm-5.3-flash")],
+	]);
+	const lanes = [lp("fresh"), lp("empty", { model: "" }), lp("pinned", { model: "zai/glm-5.4" }), lp("cont", { resume: "w/a" }), lp("cont-default", { resume: "w/b" }), lp("cont-pinned", { resume: "w/c", model: "zai/glm-5.4" })];
+	applyDefaultLaneModel(lanes, { defaultLaneModel: KEY }, resumes);
+	const [fresh, empty, pinned, cont, contDefault, contPinned] = lanes;
+	check("applyDefaultLaneModel: a fresh lane without a pin takes the key, `:level` suffix whole", fresh.model === KEY);
+	check("applyDefaultLaneModel: an empty-string model is no pin — it takes the key like the other readers treat it", empty.model === KEY);
+	check("applyDefaultLaneModel: an explicit pin stands", pinned.model === "zai/glm-5.4");
+	check(
+		"applyDefaultLaneModel: a resumed lane without a pin stays unpinned, whatever its source pinned",
+		cont.model === undefined && contDefault.model === undefined,
+	);
+	check("applyDefaultLaneModel: a resumed lane's explicit pin stands over key and source", contPinned.model === "zai/glm-5.4");
+	const freshArgv = buildLaneArgs(fresh, cfg, 900, 5, SD);
+	check("applyDefaultLaneModel: the defaulted pin reaches the spawn argv", freshArgv[freshArgv.indexOf("--model") + 1] === KEY);
+	const contArgv = buildLaneArgs(cont, cfg, 900, 5, SD, resumes.get("cont")!.path);
+	check(
+		"applyDefaultLaneModel: a resumed lane still forks with no --model — pi restores the source's model",
+		!contArgv.includes("--model") && contArgv.includes("--fork"),
+	);
+	const unset = [lp("fresh"), lp("cont", { resume: "w/a" })];
+	applyDefaultLaneModel(unset, {}, resumes);
+	check("applyDefaultLaneModel: an unset key leaves every lane as passed", unset.every((l) => l.model === undefined));
+
+	// The default-model cap reads the effective pin, so the key moves a lane out of that tier.
+	const cap = { cap: 1, existing: () => [{ wave: "w1", lane: { name: "a", model: undefined } }], provider: "zai", model: "glm-5.4", resumes };
+	check(
+		"applyDefaultLaneModel: with the key unset an unpinned lane still counts against maxDefaultLanes",
+		throwsWith(() => assertDefaultLaneCap({ ...cap, incoming: [unset[0]] }), "fresh (this wave)"),
+	);
+	const keyed = [lp("fresh"), lp("cont-default", { resume: "w/b" })];
+	applyDefaultLaneModel(keyed, { defaultLaneModel: "zai/glm-5.3-flash" }, resumes);
+	try {
+		assertDefaultLaneCap({ ...cap, incoming: [keyed[0]] }); // 1 existing + 0 default-tier new = 1 ≤ 1
+		check("applyDefaultLaneModel: under the key an unpinned lane stops counting against maxDefaultLanes", true);
+	} catch (e: any) {
+		check("applyDefaultLaneModel: under the key an unpinned lane stops counting against maxDefaultLanes", false, e.message);
+	}
+	check(
+		"applyDefaultLaneModel: a continuation of an unpinned source still counts as default tier under the key",
+		throwsWith(() => assertDefaultLaneCap({ ...cap, incoming: [keyed[1]] }), "cont-default (this wave)"),
+	);
+}
 
 // --- assertDefaultLaneCap: the pre-claim refusal -----------------------------
 
