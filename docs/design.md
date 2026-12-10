@@ -97,7 +97,7 @@ signal to re-read the positioning above, not to grow the surface.
   both the 1.7.0 floor and latest pi.
 - **What can break**: the lane protocol rides pi's CLI flags
   (`--mode json --session-dir --session-id --fork -ns -ne --tools --no-mcp
-  --model --thinking`), the persisted session files a continued lane forks
+  --provider --model --thinking`), the persisted session files a continued lane forks
   (pi's own session format), and JSON event stream (`session` header,
   `message_start`/`message_end`, `agent_settled`). The flags and the event
   stream have each changed within pi's 1.x line before —

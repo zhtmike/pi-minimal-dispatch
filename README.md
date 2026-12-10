@@ -132,7 +132,8 @@ blocks; waiting is the bounded `wait` call) live in the schemas — the
   bash/edit/write, and any lane needing online resources takes
   `mcp: true` + `codemode`. Name the covering tests in the brief — a lane
   set to run an unscoped full suite eats its own deadline.
-  Valid `model` ids: `pi --list-models`.
+  Valid `model` ids: the session's scoped models (`enabledModels`, or `--models`
+  at startup); with a scoped set, a pin outside it is refused at dispatch.
 - Scope a lane's searches to the paths its brief names — global or
   systematic sweeps burn the lane's own deadline.
 - Consume waves: wait (bounded) → collect → release; never hand-delete

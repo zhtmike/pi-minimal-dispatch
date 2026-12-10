@@ -78,8 +78,8 @@ export function formatInlineArtifact(content: string, artifactPath: string, maxB
 export function formatLaneLine(s: LaneStatus): string {
 	// Short form: provider prefix dropped, thinking level labeled `think:` (a bare level word
 	// reads like a model variant) — the full ids live in the structured status payload.
-	// No model yet (pre-generation, no pins): [default] — omitted pins inherit pi's
-	// configured default; an absent tag reads as "no model / broken".
+	// No model yet (pre-generation, no pins): [default] — omitted pins inherit config's
+	// defaultLaneModel or pi's startup pick; a resumed lane keeps its source's.
 	const id = s.model ? s.model.split("/").pop() : "default";
 	const tag = ` [${id}${s.thinkingLevel !== undefined ? ` think:${s.thinkingLevel}` : ""}]`;
 	const bits = [`${s.name}${tag}`, s.state];

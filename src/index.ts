@@ -69,7 +69,6 @@ import {
 } from "./format.ts";
 import {
 	type LaneParams,
-	applyDefaultLaneModel,
 	assertActionParams,
 	assertBriefTools,
 	assertBriefXor,
@@ -85,6 +84,7 @@ import {
 	parseLanesArgs,
 	resolveExecutable,
 	resolveLaneFilter,
+	resolveLaneModels,
 	resolveResumes,
 	resolveWaitMode,
 	selectKillTargets,
@@ -181,7 +181,7 @@ const dispatchTool = defineTool({
 				name: Type.String({ description: "Lane slug" }),
 				brief: Type.Optional(Type.String({ description: "Inline alternative to briefPath — the lane's entire prompt; exactly one of brief or briefPath; written to <workDir>/<wave>-<name>-brief.md" })),
 				briefPath: Type.Optional(Type.String({ description: "Path to the lane's brief file (@file prompt); exactly one of briefPath or brief" })),
-				model: Type.Optional(Type.String({ description: "Pin a model id, pi's id:thinking suffix allowed; omitted: config's `defaultLaneModel` if set, else pi's configured default — not necessarily this session's active model; valid ids: `pi --list-models`" })),
+				model: Type.Optional(Type.String({ description: "Pin a model id, pi's id:thinking suffix allowed; with a scoped set (`enabledModels`, or `--models` at startup) the pin must be one of it, else refused; omitted: config's `defaultLaneModel` if set, else pi's startup selection (a `resume` keeps its source's) — not necessarily this session's active model" })),
 				thinking: Type.Optional(stringEnum(["off", "minimal", "low", "medium", "high", "xhigh", "max"], { description: "Pin a thinking level; wins over model's :level suffix — status reports the actual level" })),
 				deadlineSec: Type.Optional(Type.Number({ description: "Deadline leash in seconds (config default: 900)", minimum: 1 })),
 				tools: Type.Optional(Type.String({ description: "Tool allowlist, comma-separated; default 'read,grep,find,ls' (read-only). Role shapes: research+web 'read,grep,find,ls,codemode' with mcp:true; verification 'read,grep,find,ls,bash' (runs tests, edits nothing); implementation 'read,grep,find,ls,bash,edit,write' (+ codemode, mcp:true when it needs online resources). Grant bash/edit/write only with cause" })),
@@ -218,7 +218,8 @@ const dispatchTool = defineTool({
 		assertBriefTools(params.lanes);
 		// Every resume resolves to a forkable session file before the claim — a refusal names its fix.
 		const resumes = resolveResumes(params.lanes, workDir);
-		applyDefaultLaneModel(params.lanes, cfg, resumes);
+		// Config's default fills an omitted pin; every pin must sit in the session's scoped models.
+		resolveLaneModels(params.lanes, cfg, resumes, ctx.scopedModels.map((s) => ({ provider: s.model.provider, id: s.model.id })));
 
 		// Default-model lane cap — before the manifest claim.
 		if (cfg.maxDefaultLanes !== undefined) {

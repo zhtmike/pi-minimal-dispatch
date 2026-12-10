@@ -28,13 +28,13 @@ directory is created at dispatch and deleted by `release`.
 | `lanes[].name` | string | — | Lane slug: `kebab-case`, max 64 chars, starting and ending alphanumeric — it is the lane's pi session id |
 | `lanes[].brief` | string? | — | Inline alternative to `briefPath` — the lane's entire prompt (non-empty); exactly one of `brief` or `briefPath`. Written to `<workDir>/<wave>-<name>-brief.md` after every lane validates and after the atomic slug claim — a claimed slug refuses before any file is touched, and a failed write rolls the claim back (nothing spawned, slug freed) — and the manifest records the written path as `briefPath` |
 | `lanes[].briefPath` | string? | — | Path to the lane's brief file (its `@file` prompt); exactly one of `briefPath` or `brief`. Briefs are written before the wave is claimed and the workDir is shared across concurrent sessions in the same directory, so brief paths at its root collide — park each session's briefs under its own subdirectory (e.g. `.pi/work/s/<session-id>/`) |
-| `lanes[].model` | string? | config `defaultLaneModel`, else pi default | Pin a model id; omitted: config's `defaultLaneModel` when set, else pi's **configured default model** — either way not the dispatcher session's active model (a lane with `resume` follows that row instead). Accepts pi's `id:thinking` suffix (e.g. `zai/glm-4.6:high`); valid ids: `pi --list-models` |
+| `lanes[].model` | string? | config `defaultLaneModel`, else pi startup | Pin a model id; omitted: config's `defaultLaneModel` when set, else pi's **startup selection** — the saved default when it is in the scoped set, else the first scoped model (with no scoping, pi's own fallback) — either way not the dispatcher session's active model (a lane with `resume` follows that row instead). Accepts pi's `id:thinking` suffix (e.g. `zai/glm-4.6:high`). The dispatcher's **scoped models** — `--models` at startup, else the `enabledModels` setting — are the allowed set: an explicit pin must resolve to one (exact, case-insensitive; `provider/id`, or a bare id on exactly one provider). A match rewrites the pin to `provider/id` and binds the spawn to that provider (`--provider`, so pi's catalogue-wide split cannot land elsewhere), while a `:thinking` suffix is promoted to the lane's `thinking` pin; anything else refuses before the slug claim. With no scoping configured every available model is allowed; `""` is no pin |
 | `lanes[].thinking` | `off\|minimal\|low\|medium\|high\|xhigh\|max`? | none | Pin a thinking level (pi's `--thinking`); wins over any `:level` suffix in `model`; omitted: the model's `:level` suffix if present, else pi's configured default thinking level. pi clamps the level to the model's capabilities — status reports the actual level |
 | `lanes[].deadlineSec` | number? | `deadlineSec` config (900) | Leash in seconds; holds even if the dispatcher is gone. Minimum 1 |
 | `lanes[].tools` | string? | `read,grep,find,ls` | Tool allowlist for `--tools` — plain names or `*` patterns; no `+name`/`-name` modifiers, no shell quoting, not empty. Role shapes: research+web `read,grep,find,ls,codemode` (`mcp:true`); verification `read,grep,find,ls,bash` (runs tests, edits nothing); implementation `read,grep,find,ls,bash,edit,write` (`+ codemode`, `mcp:true` when it needs online resources). bash can still invoke git — and can write anywhere the dispatcher can: don't grant it to read-only lanes in a shared checkout; give write-capable lanes a scratch dir outside the repo. With MCP enabled, reach requires `codemode` or `tool_search` here — see [MCP and web reach](#mcp-and-web-reach) |
 | `lanes[].noExtensions` | boolean? | false | Drop all extensions incl. MCP (passes `-ne`) |
 | `lanes[].mcp` | boolean? | `false` (offline) | Set `true` to connect MCP servers (`false` passes `--no-mcp` — no MCP servers connect). With MCP enabled, `tools` must name `codemode` or `tool_search` or the call is rejected — servers connecting alone never declares MCP tools to the lane |
-| `lanes[].resume` | string? | — | `"<wave>/<lane>"` — continue that terminal lane's persisted session: this lane forks it (`--fork`), so the source lane's record, events and session stay untouched, and its brief is the follow-up prompt — the first user message after the forked history. `tools` is whatever the call passes (pi restores transcript tool state only for default-tool sessions, so an explicit allowlist is authoritative); `model` omitted → pi restores the source session's model, whatever `defaultLaneModel` is (a restore failure lands in the lane's `.err`). Refused before the slug is claimed, nothing spawned: malformed value · unknown wave · unknown lane · a source still `running`/`starting` (wait or kill first — a follow-up to a live lane is steering) · no session file (never spawned, killed before the first write, or deleted by hand) · several matching files · a session recorded in another cwd (run from there) |
+| `lanes[].resume` | string? | — | `"<wave>/<lane>"` — continue that terminal lane's persisted session: this lane forks it (`--fork`), so the source lane's record, events and session stay untouched, and its brief is the follow-up prompt — the first user message after the forked history. `tools` is whatever the call passes (pi restores transcript tool state only for default-tool sessions, so an explicit allowlist is authoritative); `model` omitted → pi restores the source session's model, whatever `defaultLaneModel` is (a restore failure lands in the lane's `.err`), and the scoped-model check is exempt — a pinned `model` is checked like any pin. Refused before the slug is claimed, nothing spawned: malformed value · unknown wave · unknown lane · a source still `running`/`starting` (wait or kill first — a follow-up to a live lane is steering) · no session file (never spawned, killed before the first write, or deleted by hand) · several matching files · a session recorded in another cwd (run from there) |
 | `workDir` | string? | `workDir` config (`.pi/work`) | Directory for the wave's files — briefs, events, sessions, artifacts, manifest |
 
 **Result:** text summary plus `structuredContent` — `{ wave, manifestPath, lanes[] }`
@@ -61,7 +61,11 @@ or an empty list) · a lane with `mcp: true` whose `tools` names neither
 `bash`/`sh`/`shell`/`zsh`
 block while its lane's `tools` grants no `bash` (grant `bash` or unfence — quoted
 output belongs in a `text` fence) · wave slug already exists · `timeoutBin`/`piBin`
-not found on `PATH` · a `resume` that refuses (see its row) · the default-model
+not found on `PATH` · a `resume` that refuses (see its row) · an explicit
+`model`/`defaultLaneModel` pin outside the dispatching session's scoped models
+(when a scoped set is configured — `--models` at startup, else the
+`enabledModels` setting; the first 10 allowed ids are listed, and an ambiguous
+bare id names its candidates) · the default-model
 lane cap would be exceeded (`maxDefaultLanes`; lanes named).
 An inline-brief write failure rolls the slug claim back (nothing spawned,
 slug freed), naming the lane and the path; an empty `brief` validates as
@@ -399,7 +403,7 @@ is configurable. JSON files, later wins:
 | `pollMs` | number | `2000` | Poll interval for `wait`'s re-derive cadence and the statusbar (integer ≥ 100) — the knob for failure-detection latency in `wait` |
 | `piBin` | string | `"pi"` | Lane pi binary, resolved from `PATH` |
 | `timeoutBin` | string | `"timeout"` | Leash binary — set `"gtimeout"` if coreutils isn't linked on macOS |
-| `defaultLaneModel` | string | unset | The model pin a lane spawns with when it omits `lanes[].model` — the parameter's syntax (`id`, optional `:thinking`). A lane that `resume`s without a pin is not covered: it continues on its source session's model. Unset: an omitted pin runs pi's configured default model |
+| `defaultLaneModel` | string | unset | The model pin a lane spawns with when it omits `lanes[].model` — the parameter's syntax (`id`, optional `:thinking`). A lane that `resume`s without a pin is not covered: it continues on its source session's model. Unset: an omitted pin runs pi's startup selection. The value is checked at dispatch like any pin: outside the session's scoped models the call refuses, naming the key and both config files; with no scoping configured the key is not checked |
 | `maxDefaultLanes` | number | unset | Refuse a dispatch when default-model lanes (pinned or inherited), running plus the new wave, would exceed N; the refusal names the lanes. Unset: no cap |
 
 ```json
@@ -418,12 +422,15 @@ the valid keys/values. Unknown keys are rejected.
 A lane resolves to the default model when its effective pin — `lanes[].model`,
 else config's `defaultLaneModel` — is omitted, or — with pi's
 `defaultProvider`/`defaultModel` both set — equals `provider/model`
-(`:level` suffix stripped; a bare id compares against `defaultModel` alone).
+(compared literal-first, then with the `:level` suffix stripped; when scoping
+is configured, pins are canonicalised to `provider/id` first).
 With either setting unset, explicit pins never count. A lane that resumes a
 source without pinning `model` counts, at dispatch time, as pinned to the
 source lane's `model` (an unpinned source stays default tier); the census of
-already-running lanes reads each record's own `model`, so such a lane counts
-as default tier there. The census counts live
+already-running lanes reads each record's raw `model`, so a legacy pin whose
+case differs from the configured default can mis-tier that census — incoming
+pins are exact — and an omitted pin stays inherited tier. The census
+counts live
 lanes (pid alive by start token, transcript not settled) across every
 `*-manifest.json` in the target `workDir` — a dead dispatcher's lanes still
 count, a settled-but-unreleased wave does not, other workDirs are invisible.

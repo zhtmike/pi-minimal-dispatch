@@ -14,6 +14,9 @@ export const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 /** Tool allowlist used when a lane omits `tools` — read-only by design. */
 export const DEFAULT_LANE_TOOLS = "read,grep,find,ls";
 
+/** A refusal's allowed-model list: enough to act on, never a catalogue dump. */
+const ALLOWED_LIST_MAX = 10;
+
 /**
  * Tools that route a lane to MCP tools whatever the servers' exposure —
  * `mcp__` entries and the resource tools declare tools only under `direct`
@@ -29,6 +32,12 @@ export type LaneParams = {
 	/** Inline brief content — materialized to `<workDir>/<wave>-<name>-brief.md` after the atomic slug claim (writeInlineBriefs). */
 	brief?: string;
 	model?: string;
+	/**
+	 * Set by `resolveLaneModels` for a pin that resolved inside the scoped set:
+	 * the provider bound with `--provider`, so pi's catalogue-wide split cannot
+	 * pick another provider for the canonical `provider/id`.
+	 */
+	modelProvider?: string;
 	/** pi's --thinking vocabulary; wins over any `:level` suffix on model. */
 	thinking?: string;
 	deadlineSec?: number;
@@ -210,6 +219,37 @@ export function writeInlineBriefs(wave: string, lanes: LaneParams[], workDir: st
 	}
 }
 
+/** A model the dispatching session may run — `ctx.scopedModels` as plain data; the pi host type never enters this module. */
+export type ScopedModel = { provider: string; id: string };
+
+function modelRef(m: ScopedModel): string {
+	return `${m.provider}/${m.id}`;
+}
+
+/**
+ * The scoped models a pin text names: `provider/id` beats a bare id (pi
+ * prefers the named provider); several provider matches resolve by the longest
+ * provider, pi's own rule for provider ids that themselves contain `/`.
+ */
+function matchScoped(text: string, scoped: readonly ScopedModel[]): ScopedModel | ScopedModel[] | undefined {
+	const t = text.trim().toLowerCase();
+	const qualified = scoped.filter((m) => modelRef(m).toLowerCase() === t);
+	if (qualified.length > 0) return qualified.reduce((a, b) => (b.provider.length > a.provider.length ? b : a));
+	const bare = scoped.filter((m) => m.id.toLowerCase() === t);
+	return bare.length <= 1 ? bare[0] : bare;
+}
+
+/** Resolve one pin: the scoped model it names (a `:thinking` suffix split off), its ambiguous candidates, or nothing. */
+function resolveScopedPin(pin: string, scoped: readonly ScopedModel[]): { model: ScopedModel; thinking?: string } | { candidates: ScopedModel[] } | undefined {
+	const match = matchScoped(pin, scoped);
+	if (match !== undefined) return Array.isArray(match) ? { candidates: match } : { model: match };
+	const split = splitModelPin(pin);
+	if (split.thinking === undefined) return undefined;
+	const base = matchScoped(split.model, scoped);
+	if (base === undefined) return undefined;
+	return Array.isArray(base) ? { candidates: base } : { model: base, thinking: split.thinking };
+}
+
 /** A continued lane's fork source: the source session file, plus the source lane's `model` pin for the default-model cap. */
 export type ResumeSource = { path: string; model?: string };
 
@@ -304,17 +344,66 @@ export function resolveResumes(lanes: LaneParams[], workDir: string): Map<string
 }
 
 /**
- * Give config's `defaultLaneModel` to every lane that pins no `model` — except
- * a lane resuming a session: its fork restores the source's own model, and a
- * continuation is never re-tiered. Runs after `resolveResumes` and before the
- * default-model cap and the slug claim, so the cap, the manifest and the spawn
- * argv all read one effective pin. An unset key leaves every lane as passed.
+ * The lane-model contract: config's `defaultLaneModel` fills an omitted pin
+ * (never a resumed lane's — its fork restores the source's model), then every
+ * effective pin must resolve inside the dispatching session's scoped models
+ * (`enabledModels`, or `--models` at startup) — exact, case-insensitive,
+ * `provider/id` first, literal text before a `:thinking` suffix. A match is
+ * canonicalised to the scoped spelling, so the manifest and the default-model
+ * cap read one model; the status resolves its suffix for display until the
+ * transcript names the answering model. An empty scoped set means pi has no
+ * scoping configured: pins pass untouched. Runs before the slug claim.
  */
-export function applyDefaultLaneModel(lanes: LaneParams[], cfg: Pick<DispatchConfig, "defaultLaneModel">, resumes: ReadonlyMap<string, ResumeSource>): void {
-	if (cfg.defaultLaneModel === undefined) return;
+export function resolveLaneModels(lanes: LaneParams[], cfg: Pick<DispatchConfig, "defaultLaneModel">, resumes: ReadonlyMap<string, ResumeSource>, scoped: readonly ScopedModel[]): void {
+	const problems: string[] = [];
+	const allowed = scoped.map(modelRef);
+	const listed =
+		allowed.length <= ALLOWED_LIST_MAX
+			? allowed.join(", ")
+			: `${allowed.slice(0, ALLOWED_LIST_MAX).join(", ")} (+${allowed.length - ALLOWED_LIST_MAX} more — /scoped-models lists the full set)`;
 	for (const lane of lanes) {
-		if (!lane.model && !resumes.has(lane.name)) lane.model = cfg.defaultLaneModel;
+		const trimmed = lane.model?.trim();
+		lane.model = trimmed === undefined || trimmed === "" ? undefined : trimmed;
+		let fromConfig = false;
+		if (lane.model === undefined && !resumes.has(lane.name) && cfg.defaultLaneModel !== undefined) {
+			const key = cfg.defaultLaneModel.trim();
+			if (key !== "") {
+				lane.model = key;
+				fromConfig = true;
+			}
+		}
+		if (lane.model === undefined || scoped.length === 0) continue;
+		const pin = lane.model;
+		const resolved = resolveScopedPin(pin, scoped);
+		if (resolved === undefined) {
+			problems.push(
+				fromConfig
+					? `lane '${lane.name}': config defaultLaneModel '${pin}' is not in this session's scoped models — allowed: ${listed}. ` +
+						"Change the key in <agent-dir>/pi-minimal-dispatch.json or .pi/pi-minimal-dispatch.json, or pin an allowed id on the lane. " +
+						"A new `enabledModels` entry applies next session, `/scoped-models` to this one."
+					: `lane '${lane.name}': model '${pin}' is not in this session's scoped models — allowed: ${listed}. ` +
+						"Pin one of them now, or add the model to `enabledModels` in pi settings (next session) or `/scoped-models`; " +
+						"a `--models` session needs a restart or the picker. An id missing from the catalogue cannot be enabled.",
+			);
+			continue;
+		}
+		if ("candidates" in resolved) {
+			const candidates = resolved.candidates.map(modelRef);
+			const shown =
+				candidates.length <= ALLOWED_LIST_MAX ? candidates.join(", ") : `${candidates.slice(0, ALLOWED_LIST_MAX).join(", ")} (+${candidates.length - ALLOWED_LIST_MAX} more)`;
+			problems.push(
+				`lane '${lane.name}': ${fromConfig ? "config defaultLaneModel" : "model"} '${pin}' matches several scoped models — pin provider/id: ${shown}. ` +
+					(fromConfig
+						? "Change the key in <agent-dir>/pi-minimal-dispatch.json or .pi/pi-minimal-dispatch.json."
+						: "`/scoped-models` lists the session's set; a `--models` session needs a restart or the picker."),
+			);
+			continue;
+		}
+		lane.model = modelRef(resolved.model);
+		lane.modelProvider = resolved.model.provider;
+		if (resolved.thinking !== undefined && lane.thinking === undefined) lane.thinking = resolved.thinking;
 	}
+	if (problems.length > 0) throw new Error(problems.join("\n"));
 }
 
 /**
@@ -345,6 +434,7 @@ export function buildLaneArgs(lane: LaneParams, cfg: Pick<DispatchConfig, "piBin
 		"--tools",
 		lane.tools ?? DEFAULT_LANE_TOOLS,
 		...(lane.mcp === true ? [] : ["--no-mcp"]), // offline default — --no-mcp unless the lane opts in
+		...(lane.modelProvider !== undefined ? ["--provider", lane.modelProvider] : []),
 		...(lane.model ? ["--model", lane.model] : []),
 		...(lane.thinking ? ["--thinking", lane.thinking] : []),
 		`@${path.resolve(lane.briefPath!)}`, // materialized before argv: caller file or the inline write
@@ -370,14 +460,18 @@ export function selectKillTargets(lanes: LaneRecord[], isAlive: (lane: LaneRecor
 /**
  * Whether a model pin resolves to pi's configured default model — the tier
  * `maxDefaultLanes` budgets. Omitted pins inherit it and always count; explicit
- * pins compare (suffix stripped) against `provider/model`, bare ids against
+ * pins compare literal-first (pi's own order — an id may end in a level word),
+ * then with the `:thinking` suffix stripped, against `provider/model` or
  * `defaultModel`. With either setting unset, explicit pins never count.
  */
 export function isDefaultModelPin(pin: string | undefined, provider: string | undefined, model: string | undefined): boolean {
 	if (pin === undefined || pin === "") return true;
 	if (provider === undefined || provider === "" || model === undefined || model === "") return false;
-	const id = splitModelPin(pin).model;
-	return id.includes("/") ? id === `${provider}/${model}` : id === model;
+	const matches = (text: string): boolean => (text.includes("/") ? text === `${provider}/${model}` : text === model);
+	const full = pin.trim();
+	if (matches(full)) return true;
+	const stripped = splitModelPin(full).model;
+	return stripped !== full && matches(stripped);
 }
 
 export type CapLane = { wave: string; lane: { name: string; model?: string } };
