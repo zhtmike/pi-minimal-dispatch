@@ -31,7 +31,9 @@ export type DispatchConfig = {
 	/**
 	 * The model pin a lane spawns with when it omits `model` — `lanes[].model`
 	 * syntax (id, optional `:thinking`). A lane resuming a session without a
-	 * pin keeps its source's model. Absent: pi's configured default.
+	 * pin keeps its source's model. Absent: pi's startup selection. An effective
+	 * pin is checked against the dispatching session's scoped models (when one is
+	 * configured) and canonicalised to one before the slug claim.
 	 */
 	defaultLaneModel?: string;
 };

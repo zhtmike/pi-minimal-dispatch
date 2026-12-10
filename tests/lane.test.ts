@@ -9,7 +9,6 @@ import { spawn, spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
-	applyDefaultLaneModel,
 	assertActionParams,
 	assertBriefTools,
 	assertBriefXor,
@@ -27,6 +26,7 @@ import {
 	parseLanesArgs,
 	resolveExecutable,
 	resolveLaneFilter,
+	resolveLaneModels,
 	resolveWaitMode,
 	resolveResumes,
 	selectKillTargets,
@@ -34,7 +34,7 @@ import {
 	waveClaimedError,
 	writeInlineBriefs,
 } from "../src/lane.ts";
-import type { LaneParams } from "../src/lane.ts";
+import type { LaneParams, ScopedModel } from "../src/lane.ts";
 import { processStartId, writeManifestAtomic } from "../src/derive.ts";
 import type { LaneRecord, WaveScan } from "../src/derive.ts";
 
@@ -696,14 +696,22 @@ check(
 	isDefaultModelPin("qwen3-coder:exacto", "zai", "qwen3-coder:exacto") && !isDefaultModelPin("qwen3-coder:exacto", "zai", "qwen3-coder"),
 );
 check(
+	"isDefaultModelPin: a literal colon pin compares whole before the suffix strip",
+	isDefaultModelPin("qwen/coder:max", "qwen", "coder:max"),
+);
+check(
 	"isDefaultModelPin: either setting empty → explicit pins never count, omitted still do",
 	!isDefaultModelPin("glm-5.3", undefined, "glm-5.3") && !isDefaultModelPin("glm-5.3", "zai", undefined) && !isDefaultModelPin("zai/glm-5.3", "", "glm-5.3") && isDefaultModelPin(undefined, undefined, undefined),
 );
 
-// --- applyDefaultLaneModel: config's pin for an omitted `model` ------------------
+// --- resolveLaneModels: config's default + the session's scoped set ----------
 
 {
 	const KEY = "zai/glm-5.3-flash:max";
+	const scoped: ScopedModel[] = [
+		{ provider: "zai", id: "glm-5.4" },
+		{ provider: "zai", id: "glm-5.3-flash" },
+	];
 	const lp = (name: string, extra: Partial<LaneParams> = {}): LaneParams => ({ name, briefPath: `/tmp/${name}.md`, ...extra });
 	const src = (file: string, model?: string) => ({ path: `/w/w-sessions/${file}`, ...(model !== undefined ? { model } : {}) });
 	const resumes = new Map([
@@ -711,45 +719,192 @@ check(
 		["cont-default", src("1_b.jsonl")],
 		["cont-pinned", src("1_c.jsonl", "zai/glm-5.3-flash")],
 	]);
-	const lanes = [lp("fresh"), lp("empty", { model: "" }), lp("pinned", { model: "zai/glm-5.4" }), lp("cont", { resume: "w/a" }), lp("cont-default", { resume: "w/b" }), lp("cont-pinned", { resume: "w/c", model: "zai/glm-5.4" })];
-	applyDefaultLaneModel(lanes, { defaultLaneModel: KEY }, resumes);
-	const [fresh, empty, pinned, cont, contDefault, contPinned] = lanes;
-	check("applyDefaultLaneModel: a fresh lane without a pin takes the key, `:level` suffix whole", fresh.model === KEY);
-	check("applyDefaultLaneModel: an empty-string model is no pin — it takes the key like the other readers treat it", empty.model === KEY);
-	check("applyDefaultLaneModel: an explicit pin stands", pinned.model === "zai/glm-5.4");
-	check(
-		"applyDefaultLaneModel: a resumed lane without a pin stays unpinned, whatever its source pinned",
-		cont.model === undefined && contDefault.model === undefined,
-	);
-	check("applyDefaultLaneModel: a resumed lane's explicit pin stands over key and source", contPinned.model === "zai/glm-5.4");
-	const freshArgv = buildLaneArgs(fresh, cfg, 900, 5, SD);
-	check("applyDefaultLaneModel: the defaulted pin reaches the spawn argv", freshArgv[freshArgv.indexOf("--model") + 1] === KEY);
-	const contArgv = buildLaneArgs(cont, cfg, 900, 5, SD, resumes.get("cont")!.path);
-	check(
-		"applyDefaultLaneModel: a resumed lane still forks with no --model — pi restores the source's model",
-		!contArgv.includes("--model") && contArgv.includes("--fork"),
-	);
-	const unset = [lp("fresh"), lp("cont", { resume: "w/a" })];
-	applyDefaultLaneModel(unset, {}, resumes);
-	check("applyDefaultLaneModel: an unset key leaves every lane as passed", unset.every((l) => l.model === undefined));
+	const run = (lanes: LaneParams[], cfg: { defaultLaneModel?: string } = {}, set: readonly ScopedModel[] = scoped) => resolveLaneModels(lanes, cfg, resumes, set);
 
-	// The default-model cap reads the effective pin, so the key moves a lane out of that tier.
-	const cap = { cap: 1, existing: () => [{ wave: "w1", lane: { name: "a", model: undefined } }], provider: "zai", model: "glm-5.4", resumes };
+	const lanes = [lp("fresh"), lp("empty", { model: "" }), lp("pinned", { model: "zai/glm-5.4" }), lp("cont", { resume: "w/a" }), lp("cont-pinned", { resume: "w/c", model: "zai/glm-5.4" })];
+	run(lanes, { defaultLaneModel: KEY });
+	const [fresh, empty, pinned, cont, contPinned] = lanes;
 	check(
-		"applyDefaultLaneModel: with the key unset an unpinned lane still counts against maxDefaultLanes",
-		throwsWith(() => assertDefaultLaneCap({ ...cap, incoming: [unset[0]] }), "fresh (this wave)"),
+		"resolveLaneModels: a fresh lane without a pin takes the config key, its suffix promoted to thinking",
+		fresh.model === "zai/glm-5.3-flash" && fresh.thinking === "max" && fresh.modelProvider === "zai",
 	);
-	const keyed = [lp("fresh"), lp("cont-default", { resume: "w/b" })];
-	applyDefaultLaneModel(keyed, { defaultLaneModel: "zai/glm-5.3-flash" }, resumes);
+	check("resolveLaneModels: an empty-string model is no pin — it takes the key like the other readers treat it", empty.model === "zai/glm-5.3-flash" && empty.thinking === "max");
+	check("resolveLaneModels: an explicit pin stands", pinned.model === "zai/glm-5.4" && pinned.modelProvider === "zai");
+	check("resolveLaneModels: a resumed lane without a pin stays unpinned, whatever its source pinned", cont.model === undefined && cont.modelProvider === undefined);
+	check("resolveLaneModels: a resumed lane's explicit pin stands over key and source", contPinned.model === "zai/glm-5.4");
+	const freshArgv = buildLaneArgs(fresh, cfg, 900, 5, SD);
+	check(
+		"resolveLaneModels: the effective pin reaches the spawn argv, provider-bound with the promoted level",
+		freshArgv[freshArgv.indexOf("--provider") + 1] === "zai" &&
+			freshArgv[freshArgv.indexOf("--model") + 1] === "zai/glm-5.3-flash" &&
+			freshArgv[freshArgv.indexOf("--thinking") + 1] === "max",
+	);
+	const contArgv = buildLaneArgs(cont, cfg, 900, 5, SD, resumes.get("cont")!.path);
+	check("resolveLaneModels: a resumed lane still forks with no --model — pi restores the source's model", !contArgv.includes("--model") && contArgv.includes("--fork"));
+
+	const casePin = [lp("a", { model: "ZAI/Glm-5.4" })];
+	run(casePin, {});
+	check("resolveLaneModels: a provider/id pin passes and canonicalises to the scoped spelling", casePin[0].model === "zai/glm-5.4" && casePin[0].modelProvider === "zai");
+	const barePin = [lp("a", { model: "glm-5.4" })];
+	run(barePin, {});
+	check("resolveLaneModels: a bare id resolves to its single scoped provider", barePin[0].model === "zai/glm-5.4" && barePin[0].modelProvider === "zai");
+	const suffixPin = [lp("a", { model: "glm-5.4:high" })];
+	run(suffixPin, {});
+	check("resolveLaneModels: a :thinking suffix is promoted out of the model text", suffixPin[0].model === "zai/glm-5.4" && suffixPin[0].thinking === "high");
+	const noInherit = [lp("a", { model: "zai/glm-5.4" })];
+	run(noInherit, {});
+	check("resolveLaneModels: an explicit pin without a suffix gains none from the scoped entry", noInherit[0].model === "zai/glm-5.4" && noInherit[0].thinking === undefined);
+	const literal = [lp("a", { model: "coder:max" })];
+	run(literal, {}, [{ provider: "qwen", id: "coder:max" }]);
+	check(
+		"resolveLaneModels: a literal :max-suffixed id resolves by its full text, suffix kept in the model",
+		literal[0].model === "qwen/coder:max" && literal[0].thinking === undefined && literal[0].modelProvider === "qwen",
+	);
+	const padded = [lp("a", { model: "  zai/glm-5.4  " })];
+	run(padded, {});
+	check("resolveLaneModels: whitespace around a pin trims before matching", padded[0].model === "zai/glm-5.4" && padded[0].modelProvider === "zai");
+	const gateway = [lp("a", { model: "zai/glm-5.4" })];
+	run(gateway, {}, [{ provider: "openrouter", id: "zai/glm-5.4" }]);
+	check("resolveLaneModels: a slash-bearing id resolves as a bare id when no provider prefix matches", gateway[0].model === "openrouter/zai/glm-5.4" && gateway[0].modelProvider === "openrouter");
+	const split = [lp("a", { model: "a/b/c" })];
+	run(split, {}, [
+		{ provider: "A", id: "b/c" },
+		{ provider: "a/b", id: "C" },
+	]);
+	check("resolveLaneModels: several provider splits resolve by the longest provider", split[0].model === "a/b/C" && split[0].modelProvider === "a/b");
+
+	// The child resolves --model catalogue-wide: a literal `:level` id would beat
+	// base+level, and a slash-bearing id would split at another provider.
+	const promoted = [lp("a", { model: "coder:max" })];
+	run(promoted, {}, [{ provider: "qwen", id: "coder" }]);
+	const promotedArgv = buildLaneArgs(promoted[0], cfg, 900, 5, SD);
+	check(
+		"resolveLaneModels: a stripped suffix leaves the --model text, so no literal id can capture it",
+		promoted[0].model === "qwen/coder" &&
+			promoted[0].thinking === "max" &&
+			promotedArgv[promotedArgv.indexOf("--model") + 1] === "qwen/coder" &&
+			promotedArgv[promotedArgv.indexOf("--thinking") + 1] === "max",
+	);
+	const pinnedThinking = [lp("a", { model: "glm-5.4:high", thinking: "low" })];
+	run(pinnedThinking, {});
+	const pinnedThinkingArgv = buildLaneArgs(pinnedThinking[0], cfg, 900, 5, SD);
+	check(
+		"resolveLaneModels: an explicit thinking pin wins while the suffix still leaves the model text",
+		pinnedThinking[0].model === "zai/glm-5.4" && pinnedThinking[0].thinking === "low" && pinnedThinkingArgv[pinnedThinkingArgv.indexOf("--model") + 1] === "zai/glm-5.4",
+	);
+	const nested = [lp("a", { model: "b/c" })];
+	run(nested, {}, [{ provider: "a", id: "b/c" }]);
+	const nestedArgv = buildLaneArgs(nested[0], cfg, 900, 5, SD);
+	check(
+		"resolveLaneModels: a slash-bearing id is provider-bound so pi cannot split it at another provider",
+		nested[0].model === "a/b/c" && nested[0].modelProvider === "a" && nestedArgv[nestedArgv.indexOf("--provider") + 1] === "a" && nestedArgv[nestedArgv.indexOf("--model") + 1] === "a/b/c",
+	);
+
+	check(
+		"resolveLaneModels: an unknown pin refuses, naming the lane, the pin and the allowed list",
+		throwsWith(() => run([lp("a", { model: "nope" })]), "lane 'a': model 'nope' is not in this session's scoped models") &&
+			throwsWith(() => run([lp("a", { model: "nope" })]), "zai/glm-5.4, zai/glm-5.3-flash"),
+	);
+	const many: ScopedModel[] = Array.from({ length: 12 }, (_, i) => ({ provider: "p", id: `m${i}` }));
+	let manyMsg = "";
 	try {
-		assertDefaultLaneCap({ ...cap, incoming: [keyed[0]] }); // 1 existing + 0 default-tier new = 1 ≤ 1
-		check("applyDefaultLaneModel: under the key an unpinned lane stops counting against maxDefaultLanes", true);
+		run([lp("a", { model: "nope" })], {}, many);
 	} catch (e: any) {
-		check("applyDefaultLaneModel: under the key an unpinned lane stops counting against maxDefaultLanes", false, e.message);
+		manyMsg = e.message;
 	}
 	check(
-		"applyDefaultLaneModel: a continuation of an unpinned source still counts as default tier under the key",
-		throwsWith(() => assertDefaultLaneCap({ ...cap, incoming: [keyed[1]] }), "cont-default (this wave)"),
+		"resolveLaneModels: the allowed list is bounded — first 10, then a count pointing at /scoped-models",
+		manyMsg.includes("p/m9") && !manyMsg.includes("p/m10") && manyMsg.includes("(+2 more") && manyMsg.includes("/scoped-models"),
+	);
+	check(
+		"resolveLaneModels: an ambiguous bare id refuses and names the candidates",
+		throwsWith(() => run([lp("a", { model: "glm-5.4" })], {}, [
+			{ provider: "zai", id: "glm-5.4" },
+			{ provider: "openrouter", id: "glm-5.4" },
+		]), "matches several scoped models") &&
+			throwsWith(() => run([lp("a", { model: "glm-5.4" })], {}, [
+				{ provider: "zai", id: "glm-5.4" },
+				{ provider: "openrouter", id: "glm-5.4" },
+			]), "openrouter/glm-5.4"),
+	);
+	check(
+		"resolveLaneModels: an ambiguous config default names the key",
+		throwsWith(() => run([lp("a")], { defaultLaneModel: "glm-5.4" }, [
+			{ provider: "zai", id: "glm-5.4" },
+			{ provider: "openrouter", id: "glm-5.4" },
+		]), "config defaultLaneModel 'glm-5.4' matches several scoped models"),
+	);
+	let configMsg = "";
+	try {
+		run([lp("a")], { defaultLaneModel: "zai/nope" });
+	} catch (e: any) {
+		configMsg = e.message;
+	}
+	check(
+		"resolveLaneModels: a refused defaultLaneModel names the key and both config files",
+		configMsg.includes("config defaultLaneModel 'zai/nope'") &&
+			configMsg.includes("pi-minimal-dispatch.json") &&
+			configMsg.includes(".pi/pi-minimal-dispatch.json"),
+	);
+	check("resolveLaneModels: a resumed lane's explicit out-of-scope pin refuses", throwsWith(() => run([lp("cont", { resume: "w/a", model: "nope" })]), "lane 'cont': model 'nope'"));
+	let aggregate = "";
+	try {
+		run([lp("one", { model: "nope1" }), lp("two", { model: "nope2" })]);
+	} catch (e: any) {
+		aggregate = e.message;
+	}
+	check("resolveLaneModels: refusals aggregate per lane", aggregate.includes("lane 'one'") && aggregate.includes("lane 'two'") && aggregate.split("\n").length === 2);
+
+	const unset = [lp("fresh"), lp("cont", { resume: "w/a" })];
+	run(unset);
+	check("resolveLaneModels: an unset key leaves every lane as passed", unset.every((l) => l.model === undefined));
+	const free = [lp("a", { model: "whatever/model" }), lp("b")];
+	run(free, { defaultLaneModel: KEY }, []);
+	check("resolveLaneModels: an empty scoped set leaves pins untouched and still applies the config key", free[0].model === "whatever/model" && free[1].model === KEY);
+
+	// The cap reads the effective pin: canonicalisation keeps it honest.
+	const cap = { cap: 1, existing: () => [{ wave: "w1", lane: { name: "a", model: undefined } }], provider: "zai", model: "glm-5.4", resumes };
+	const inherited = [lp("fresh")];
+	run(inherited);
+	check(
+		"resolveLaneModels: an unpinned lane still counts against maxDefaultLanes",
+		throwsWith(() => assertDefaultLaneCap({ ...cap, incoming: inherited }), "fresh (this wave)"),
+	);
+	const keyed = [lp("keyed")];
+	run(keyed, { defaultLaneModel: "zai/glm-5.3-flash" });
+	try {
+		assertDefaultLaneCap({ ...cap, incoming: keyed }); // 1 existing + 0 default-tier new = 1 ≤ 1
+		check("resolveLaneModels: under the config key an unpinned lane stops counting against maxDefaultLanes", true);
+	} catch (e: any) {
+		check("resolveLaneModels: under the config key an unpinned lane stops counting against maxDefaultLanes", false, e.message);
+	}
+	const canonicalDefault = [lp("def", { model: "zai/glm-5.4" })];
+	run(canonicalDefault);
+	check(
+		"resolveLaneModels: a canonical default pin still counts against maxDefaultLanes",
+		throwsWith(() => assertDefaultLaneCap({ ...cap, incoming: canonicalDefault }), "def (this wave)"),
+	);
+	const otherProvider = [lp("other", { model: "glm-5.4" })];
+	run(otherProvider, {}, [{ provider: "openrouter", id: "glm-5.4" }]);
+	let otherPassed = true;
+	try {
+		assertDefaultLaneCap({ ...cap, incoming: otherProvider });
+	} catch {
+		otherPassed = false;
+	}
+	check(
+		"resolveLaneModels: a bare pin resolving to another provider stops counting against maxDefaultLanes",
+		otherProvider[0].model === "openrouter/glm-5.4" && otherPassed,
+	);
+	const literalDefault = [lp("lit", { model: "coder:max" })];
+	run(literalDefault, {}, [{ provider: "qwen", id: "coder:max" }]);
+	check(
+		"resolveLaneModels: a literal-colon default id is compared whole by the cap",
+		literalDefault[0].model === "qwen/coder:max" && isDefaultModelPin(literalDefault[0].model, "qwen", "coder:max"),
+	);
+	check(
+		"resolveLaneModels: a continuation of an unpinned source still counts as default tier under the key",
+		throwsWith(() => assertDefaultLaneCap({ ...cap, incoming: [lp("cont-default", { resume: "w/b" })] }), "cont-default (this wave)"),
 	);
 }
 

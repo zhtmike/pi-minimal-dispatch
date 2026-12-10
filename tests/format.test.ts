@@ -16,6 +16,7 @@ import {
 	fileUri,
 	formatCollectEntry,
 	formatCollectExpanded,
+	formatDispatchLane,
 	formatDuration,
 	formatInlineArtifact,
 	formatLaneInspector,
@@ -65,6 +66,29 @@ check(
 		formatStatusBarSummary([]) === undefined,
 );
 
+// --- dispatch result lines --------------------------------------------------
+
+check(
+	"dispatch line: spawn identity plus the effective pin",
+	formatDispatchLane({ name: "docs", spawned: true, pid: 99015, deadlineSec: 900, model: "zai/glm-5.3-flash", thinking: "max" }) ===
+		"  docs: pid 99015 (deadline 900s) · zai/glm-5.3-flash think:max",
+);
+check(
+	"dispatch line: no pin drops the segment; a thinking-only pin shows the default model's level",
+	formatDispatchLane({ name: "review", spawned: true, pid: 99016, deadlineSec: 900 }) === "  review: pid 99016 (deadline 900s)" &&
+		formatDispatchLane({ name: "review", spawned: true, pid: 99016, deadlineSec: 900, thinking: "low" }) === "  review: pid 99016 (deadline 900s) · default think:low",
+);
+check(
+	"dispatch line: a legacy empty-string model is no model; the level alone still renders",
+	formatDispatchLane({ name: "review", spawned: true, pid: 99016, deadlineSec: 900, model: "", thinking: "low" }) === "  review: pid 99016 (deadline 900s) · default think:low" &&
+		formatDispatchLane({ name: "review", spawned: true, pid: 99016, deadlineSec: 900, model: "" }) === "  review: pid 99016 (deadline 900s)",
+);
+check(
+	"dispatch line: a spawn error names its cause, with the requested pin still shown",
+	formatDispatchLane({ name: "review", spawned: false, pid: null, deadlineSec: 900, spawnError: "ENOENT", model: "zai/glm-5.3-flash", thinking: "max" }) ===
+		"  review: SPAWN ERROR: ENOENT · zai/glm-5.3-flash think:max",
+);
+
 // --- dispatch output hint ---------------------------------------------------
 
 const hint = dispatchNextHint("survey");
@@ -99,6 +123,18 @@ check(
 	formatStatusBarSummary([{ ...st({ name: "docs", turns: 3, inflightTool: "bash", lastEventAgeSec: 12 }), wave: "survey" }]) ===
 		"[lanes: survey/docs running (turn 3 · bash · last 12s)]",
 	formatStatusBarSummary([{ ...st({ name: "docs", turns: 3, inflightTool: "bash", lastEventAgeSec: 12 }), wave: "survey" }]),
+);
+check(
+	"statusbar telemetry: the lone lane's model and thinking ride the line",
+	formatStatusBarSummary([{ ...st({ name: "docs", model: "zai/glm-5.3-flash", thinkingLevel: "max" }), wave: "survey" }]) ===
+		"[lanes: survey/docs - glm-5.3-flash think:max - running (turn 1 · last 1s)]",
+);
+check(
+	"statusbar telemetry: a thinking-only pin shows as the default model's level; a legacy empty model drops",
+	formatStatusBarSummary([{ ...st({ name: "docs", thinkingLevel: "max" }), wave: "survey" }]) ===
+		"[lanes: survey/docs - default think:max - running (turn 1 · last 1s)]" &&
+		formatStatusBarSummary([{ ...st({ name: "docs", model: "", thinkingLevel: "max" }), wave: "survey" }]) ===
+			"[lanes: survey/docs - default think:max - running (turn 1 · last 1s)]",
 );
 check(
 	"statusbar telemetry: no in-flight tool or age yet — those bits drop out",

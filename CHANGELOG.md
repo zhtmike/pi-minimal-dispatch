@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.8.0 — 2026-12-10
+
+**A lane's model pin must be one of the dispatching session's scoped
+models.** `lanes[].model` and config `defaultLaneModel` used to reach pi as
+`--model`, which pi resolves against its whole catalogue — `enabledModels`
+scopes startup selection and Ctrl+P cycling, never `--model`. So a dispatch
+could pin a model the user never enabled (observed: `deepseek-v4-pro`
+against an `enabledModels` list holding only `zai/glm-5.4`,
+`zai/glm-5.3-flash`, `deepseek/deepseek-flash`). Now every effective pin
+must resolve inside the dispatching session's scoped models — `--models` at
+startup, else the `enabledModels` setting — or the wave refuses before its
+slug is claimed: nothing spawns, and the refusal names the lane, the pin,
+the allowed `provider/id`s (first 10) and the fix. Matching is exact and
+case-insensitive (no fuzzy, no globs): `provider/id` first, then a bare id
+on one provider, literal text before a `:thinking` suffix; a match
+canonicalises the pin to `provider/id` in the manifest and binds
+the spawn to that provider (`--provider`), so pi's catalogue-wide provider
+split cannot land on another provider's model; a `:thinking` suffix that was
+stripped is promoted to the lane's `thinking` pin, leaving the `--model` text
+suffix-free, which a literal `:level` id in the catalogue could otherwise
+capture. An
+ambiguous bare id names its candidates. No scoping configured (empty
+`ctx.scopedModels`) keeps every available model allowed, as pi defines; a
+resumed lane that pins nothing is exempt — pi restores its source's model.
+`defaultLaneModel` is validated like any pin, and its refusal names the key
+and both config files. The default-model cap compares the canonical pin
+literal-first (an id may itself end in a level word): a bare pin that
+resolved to another provider's same-id model stops counting. A pin that was
+accepted before can now be refused. The dispatch result line and the
+statusbar's lone-lane telemetry name the effective model and thinking level
+(a level alone renders as `default think:<level>`; the status table and
+inspector already did).
+
 ## 0.7.1 — 2026-12-04
 
 **`defaultLaneModel` — the model a lane runs on when it pins none.** A new
