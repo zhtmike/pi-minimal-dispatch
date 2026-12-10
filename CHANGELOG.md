@@ -28,7 +28,10 @@ resumed lane that pins nothing is exempt — pi restores its source's model.
 and both config files. The default-model cap compares the canonical pin
 literal-first (an id may itself end in a level word): a bare pin that
 resolved to another provider's same-id model stops counting. A pin that was
-accepted before can now be refused.
+accepted before can now be refused. The dispatch result line and the
+statusbar's lone-lane telemetry name the effective model and thinking level
+(a level alone renders as `default think:<level>`; the status table and
+inspector already did).
 
 ## 0.7.1 — 2026-12-04
 

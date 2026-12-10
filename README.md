@@ -70,7 +70,7 @@ A real session:
             {name:"review", briefPath:".pi/work/s/<session-id>/survey-review-brief.md", mcp:true,
             tools:"read,grep,find,ls,codemode"}]
   wave 'survey' dispatched — 2/2 lanes spawned
-    docs: pid 99015 (deadline 900s)
+    docs: pid 99015 (deadline 900s) · zai/glm-5.3-flash
     review: pid 99016 (deadline 900s)
   manifest: /abs/path/to/.pi/work/survey-manifest.json
   [next: lanes(wave='survey', action='wait') — blocks until every lane settles or any fails; waitSec caps it; action='status' to peek]
@@ -173,7 +173,7 @@ at start, so its live lanes reach the footer without a `lanes` call:
 
 ```text
 [lanes: 2 running · 1 failed (deadline) · 1 settled]
-[lanes: survey/docs running (turn 3 · bash · last 12s)]   ← one lane running
+[lanes: survey/docs - glm-5.3-flash think:max - running (turn 3 · bash · last 12s)]   ← one lane running
 ```
 
 A lane gone quiet badges `(1 idle 75s)`; a lane past its deadline badges

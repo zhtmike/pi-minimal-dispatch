@@ -57,6 +57,7 @@ import {
 	fileUri,
 	formatCollectExpanded,
 	formatCollectEntry,
+	formatDispatchLane,
 	formatLaneInspector,
 	formatStatusBarSummary,
 	formatWaveHeader,
@@ -301,10 +302,7 @@ const dispatchTool = defineTool({
 		}
 		trackWave(params.wave, workDir);
 
-		const lines = manifest.lanes.map(
-			(l) =>
-				`  ${l.name}: ${l.spawned ? `pid ${l.pid} (deadline ${l.deadlineSec}s)` : `SPAWN ERROR: ${l.spawnError}`}`,
-		);
+		const lines = manifest.lanes.map(formatDispatchLane);
 		return {
 			content: [
 				{

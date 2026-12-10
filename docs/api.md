@@ -38,7 +38,10 @@ directory is created at dispatch and deleted by `release`.
 | `workDir` | string? | `workDir` config (`.pi/work`) | Directory for the wave's files — briefs, events, sessions, artifacts, manifest |
 
 **Result:** text summary plus `structuredContent` — `{ wave, manifestPath, lanes[] }`
-with each lane's pid, paths, and deadline. The text ends with a one-line
+with each lane's pid, paths, deadline, and effective model pin. The text line
+names the pin too: model + `think:<level>`, `default think:<level>` when only a
+level is pinned, and no segment at all when the lane pins neither:
+`docs: pid 99015 (deadline 900s) · zai/glm-5.3-flash think:max`. The text ends with a one-line
 `[next: lanes(wave=…, action='wait') …]` hint — the blocking call that replaces
 status polling. The hints chain the whole workflow through results, not
 schema prose: a `wait` that leaves every lane terminal appends the `collect`
@@ -336,9 +339,11 @@ empty ones dropped: `[telemetry | running-count] · [idle/overdue badge] ·
 - An unreleased failure keeps the footer (and its poll tick) alive until
   the wave is released; a fully settled wave clears it.
 - When exactly one lane is running, the count becomes micro-telemetry:
-  `[lanes: survey/docs running (turn 3 · bash · last 12s)]` — the
-  in-flight tool from the latest unmatched `tool_execution_start`; start
-  events carry no timestamp, so no tool age is shown.
+  `[lanes: survey/docs - glm-5.3-flash think:max - running (turn 3 · bash · last 12s)]` —
+  the lane's model and thinking level (either alone when only one is known;
+  `default` when only a level is pinned), then the in-flight tool from the
+  latest unmatched `tool_execution_start`; start events carry no timestamp,
+  so no tool age is shown.
 
 ### `/lanes`
 

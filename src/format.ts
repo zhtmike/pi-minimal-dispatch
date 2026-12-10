@@ -1,9 +1,9 @@
 /**
  * pi-minimal-dispatch presentation — human-facing text for lane status,
- * shared by the `lanes` tool, the `/lanes` command, and the statusbar.
+ * shared by the dispatch result, the `lanes` tool, the `/lanes` command, and the statusbar.
  */
 
-import { type LaneStatus, type TraceSummary, type WaveScan } from "./derive.ts";
+import { type LaneRecord, type LaneStatus, type TraceSummary, type WaveScan } from "./derive.ts";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -74,6 +74,25 @@ export function formatInlineArtifact(content: string, artifactPath: string, maxB
 	return `${fence}\n${payload}${payload.endsWith("\n") ? "" : "\n"}${fence}`;
 }
 
+/** A level's `think:` suffix — one vocabulary for the table, inspector, footer and dispatch line. */
+function thinkTag(level: string | undefined): string {
+	return level !== undefined ? ` think:${level}` : "";
+}
+
+/** Short pin tag for one-line contexts: provider prefix dropped, `default` when only a level is known; empty otherwise. */
+function laneModelTag(model: string | undefined, thinking: string | undefined): string {
+	const id = model ? model.split("/").pop() : thinking !== undefined ? "default" : undefined;
+	return id !== undefined ? `${id}${thinkTag(thinking)}` : "";
+}
+
+/** One dispatch result line: spawn identity plus the effective model pin. */
+export function formatDispatchLane(l: Pick<LaneRecord, "name" | "spawned" | "pid" | "deadlineSec" | "spawnError" | "model" | "thinking">): string {
+	const head = `${l.name}: ${l.spawned ? `pid ${l.pid} (deadline ${l.deadlineSec}s)` : `SPAWN ERROR: ${l.spawnError}`}`;
+	const id = l.model ? l.model : l.thinking !== undefined ? "default" : undefined;
+	const pin = id !== undefined ? `${id}${thinkTag(l.thinking)}` : undefined;
+	return `  ${head}${pin !== undefined ? ` · ${pin}` : ""}`;
+}
+
 /** One status-table line per lane (two-space indent, err tail four-space indented). */
 export function formatLaneLine(s: LaneStatus): string {
 	// Short form: provider prefix dropped, thinking level labeled `think:` (a bare level word
@@ -81,7 +100,7 @@ export function formatLaneLine(s: LaneStatus): string {
 	// No model yet (pre-generation, no pins): [default] — omitted pins inherit config's
 	// defaultLaneModel or pi's startup pick; a resumed lane keeps its source's.
 	const id = s.model ? s.model.split("/").pop() : "default";
-	const tag = ` [${id}${s.thinkingLevel !== undefined ? ` think:${s.thinkingLevel}` : ""}]`;
+	const tag = ` [${id}${thinkTag(s.thinkingLevel)}]`;
 	const bits = [`${s.name}${tag}`, s.state];
 	if (s.cause) bits.push(`(${s.cause}${s.spawnError ? `: ${s.spawnError}` : ""})`);
 	if (s.overdue) bits.push("OVERDUE");
@@ -140,7 +159,8 @@ export function formatStatusBarSummary(statuses: StatusBarEntry[]): string | und
 		const bits = [`turn ${lone.turns}`];
 		if (lone.inflightTool !== undefined) bits.push(lone.inflightTool);
 		if (lone.lastEventAgeSec !== null) bits.push(`last ${Math.round(lone.lastEventAgeSec)}s`);
-		parts.push(`${lone.wave}/${lone.name} running (${bits.join(" · ")})`);
+		const pin = laneModelTag(lone.model, lone.thinkingLevel);
+		parts.push(`${lone.wave}/${lone.name}${pin !== "" ? ` - ${pin} - running` : " running"} (${bits.join(" · ")})`);
 	} else if (inflight.length > 0) {
 		parts.push(`${inflight.length} running`);
 	}
@@ -273,7 +293,7 @@ export type InspectorInput = {
 /** `/lanes <wave> <lane>`: single-lane view shaped by the lane's state. */
 export function formatLaneInspector(l: InspectorInput, renderPath: PathRenderer): string {
 	const s = l.status;
-	const id = [s.model, s.thinkingLevel !== undefined ? `think:${s.thinkingLevel}` : undefined].filter(Boolean).join(" ");
+	const id = `${s.model ?? ""}${thinkTag(s.thinkingLevel)}`.trim();
 	const head = [`lane '${s.name}' in wave '${l.wave}' — ${s.state}${s.cause !== undefined ? ` (${s.cause})` : ""}`];
 	const bits: string[] = [];
 	if (id !== "") bits.push(id);
