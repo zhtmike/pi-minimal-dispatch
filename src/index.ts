@@ -29,6 +29,7 @@ import {
 	laneEvents,
 	liveUnsettledLanes,
 	manifestPathFor,
+	ownedWavesIn,
 	ownerGuard,
 	parseEvents,
 	pidAlive,
@@ -624,13 +625,15 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", (_event, ctx) => {
 		uiCtx = ctx;
-		// A new process tracks nothing yet: adopt the default workDir's waves so a resumed
-		// session's live lanes reach the footer without a lanes call; an existing entry stays.
+		// Module state outlives an in-process replacement (new/resume/fork): tracking is per session —
+		// rebuilt from the waves this session dispatched; a sibling's never reach its footer.
+		tracked.clear();
 		const defaultDir = path.resolve(loadConfig().workDir);
-		for (const wave of waveSlugsIn(defaultDir)) {
-			if (!tracked.has(wave)) tracked.set(wave, defaultDir);
+		for (const wave of ownedWavesIn(defaultDir, ctx.sessionManager.getSessionId(), hostname())) {
+			tracked.set(wave, defaultDir);
 		}
-		// session replacement (new/resume/fork) keeps module state: re-arm if waves are still in flight
+		// The footer text outlives the timer: a session that tracks nothing clears what the last one left.
+		if (tracked.size === 0) ctx.ui.setStatus(STATUS_KEY, undefined);
 		armPolling();
 	});
 
