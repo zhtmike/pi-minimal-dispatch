@@ -30,14 +30,14 @@ pi-minimal-dispatch takes the other end of the trade:
 - **The caller decides scale** — no queue, no pool, no cap; external
   limits are the caller's discipline.
 - **Zero runtime dependencies** — Node builtins and a small host-API
-  surface; CI typechecks the pi 1.7.0 floor and latest pi.
+  surface; CI typechecks the pi 1.8.0 floor and latest pi.
 
 The full design rationale, positioning, and origin story:
 [docs/design.md](docs/design.md).
 
 ## Requirements
 
-- pi ≥ 1.7.0, **macOS or Linux** (POSIX process groups, `timeout`,
+- pi ≥ 1.8.0, **macOS or Linux** (POSIX process groups, `timeout`,
   process start times — Windows is not supported): Linux reads
   `/proc/<pid>/stat`; macOS needs `ps -o lstart=`
 - GNU `timeout`: preinstalled on Linux; on macOS `brew install coreutils`
@@ -149,7 +149,8 @@ Two tools — full parameter, output, and configuration reference in
   lane detached in its own process group; returns in under a second.
 - **`lanes`** — stateless `status` / `wait` / `kill` / `collect` /
   `release` over the wave's manifest; any session can re-adopt a wave,
-  including after the dispatcher exited.
+  including after the dispatcher exited. `collect` also books each lane's
+  spend into the consuming session — footer cost, `/session` — once per lane.
 
 **Web/MCP reach**: the default lane is offline — set `mcp: true` to connect
 MCP servers; connecting grants nothing by themselves, and a lane reaches

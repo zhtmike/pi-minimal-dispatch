@@ -10,13 +10,15 @@ export type UsageDelta = {
 	output?: number;
 	cacheRead?: number;
 	cacheWrite?: number;
-	cost?: { total?: number };
+	totalTokens?: number;
+	cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; total?: number };
 };
 
 export type ContentBlock = { type: string; text?: string; thinking?: string };
 
 export type StreamMessage = {
 	role: string;
+	provider?: string;
 	stopReason?: string;
 	model?: string;
 	thinkingLevel?: string;

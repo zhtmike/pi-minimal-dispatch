@@ -48,7 +48,15 @@ export type WaveOwner = {
 
 export type LaneFailureCause = "spawn" | "killed" | "deadline" | "crashed";
 
-export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
+/** A lane's summed usage in pi-ai's `Usage` shape, so a collected record is a faithful copy of what pi would have written. */
+export type Usage = {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	totalTokens: number;
+	cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+};
 
 export type LaneStatus = {
 	name: string;
@@ -363,7 +371,14 @@ export function releaseWave(m: Manifest): { deleted: string[]; absent: number } 
 // --- state derivation ------------------------------------------------------
 
 function emptyUsage(): Usage {
-	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+	return {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
 }
 
 const ERR_TAIL_BYTES = 8192;
@@ -411,8 +426,10 @@ type LaneFold = {
 	usage: Usage;
 	/** Most recent model named by message_start or message_end, in stream order. */
 	lastModel?: string;
-	/** Model of the last message_end that carried one — its thinkingLevel (or its absence) is authoritative. */
+	/** Provider and model of the last message_end that carried a model — one message, so a usage record never mixes two. */
 	lastEndModel?: string;
+	lastEndProvider?: string;
+	/** Thinking level of that same message_end — one without it (a non-thinking model) clears a stale level. */
 	lastEndThinking?: string;
 	stopReason?: string;
 	/** Open tool calls keyed by id in start order; the last value is the tool running now. */
@@ -436,17 +453,28 @@ function foldInto(fold: LaneFold, events: LaneEvent[], from: number): void {
 		const message = assistantMessageEnd(e);
 		if (message !== null) {
 			const u = message.usage ?? {};
-			fold.usage.input += u.input ?? 0;
-			fold.usage.output += u.output ?? 0;
-			fold.usage.cacheRead += u.cacheRead ?? 0;
-			fold.usage.cacheWrite += u.cacheWrite ?? 0;
-			fold.usage.cost += u.cost?.total ?? 0;
+			const input = u.input ?? 0;
+			const output = u.output ?? 0;
+			const cacheRead = u.cacheRead ?? 0;
+			const cacheWrite = u.cacheWrite ?? 0;
+			fold.usage.input += input;
+			fold.usage.output += output;
+			fold.usage.cacheRead += cacheRead;
+			fold.usage.cacheWrite += cacheWrite;
+			// pi-ai defines totalTokens as exactly this sum; a stream line without it still accounts its tokens.
+			fold.usage.totalTokens += u.totalTokens ?? input + output + cacheRead + cacheWrite;
+			const c = u.cost ?? {};
+			fold.usage.cost.input += c.input ?? 0;
+			fold.usage.cost.output += c.output ?? 0;
+			fold.usage.cost.cacheRead += c.cacheRead ?? 0;
+			fold.usage.cost.cacheWrite += c.cacheWrite ?? 0;
+			fold.usage.cost.total += c.total ?? 0;
 			if (typeof message.stopReason === "string") fold.stopReason = message.stopReason;
-			// The last assistant message carrying a model is authoritative for identity —
-			// one without thinkingLevel (a non-thinking model) clears a stale level.
+			// The last assistant message carrying a model is authoritative for identity.
 			if (typeof message.model === "string") {
 				fold.lastModel = message.model;
 				fold.lastEndModel = message.model;
+				fold.lastEndProvider = typeof message.provider === "string" ? message.provider : undefined;
 				fold.lastEndThinking = typeof message.thinkingLevel === "string" ? message.thinkingLevel : undefined;
 			}
 			fold.lastText = messageText(message);
@@ -547,6 +575,33 @@ export function laneEvents(eventsPath: string): LaneEvents {
 	} finally {
 		fs.closeSync(fd);
 	}
+}
+
+// --- collected usage -------------------------------------------------------
+
+/** What collect hands `pi.appendUsage` — pi's `UsageRecord` shape, built without the host type. */
+export type LaneUsageRecord = { kind: "subagent"; provider: string; model: string; usage: Usage; note: string };
+
+/**
+ * The record for one collected lane: its summed stream usage attributed to the
+ * provider/model of its last assistant message_end — the identity `/session`
+ * keys usage on, never the manifest's pin (a resumed lane restores its source's
+ * model, an unpinned lane runs the default). `note` is `<wave>/<lane>`, with
+ * ` (failed)` when the lane failed — the manifest is gone after release, so
+ * this entry is what remains. undefined when nothing is accountable: no
+ * assistant message named a model with a provider, or the usage is all zero.
+ */
+export function usageRecordFor(wave: string, lane: string, state: LaneStatus["state"], fold: LaneEvents["fold"]): LaneUsageRecord | undefined {
+	if (fold.lastEndModel === undefined || fold.lastEndProvider === undefined) return undefined;
+	if (fold.usage.totalTokens === 0 && fold.usage.cost.total === 0) return undefined;
+	return {
+		kind: "subagent",
+		provider: fold.lastEndProvider,
+		model: fold.lastEndModel,
+		// a copy: the cache's fold stays this module's, the session entry owns its own
+		usage: { ...fold.usage, cost: { ...fold.usage.cost } },
+		note: `${wave}/${lane}${state === "failed" ? " (failed)" : ""}`,
+	};
 }
 
 // --- lane status ------------------------------------------------------------

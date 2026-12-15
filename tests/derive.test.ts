@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type LaneRecord, type Manifest, deriveLane, deriveLanes, deriveTrace, finalAssistantText, groupAlive, laneEvents, liveUnsettledLanes, pidAlive, processStartId, readManifest, scanWaves, sessionDirFor, sessionParentOf, startIdBatch, startTokenFromStatLine, waveSlugsIn, waveTerminal, waitForTerminal, writeManifestAtomic, findSessionFiles } from "../src/derive.ts";
+import { type LaneRecord, type Manifest, deriveLane, deriveLanes, deriveTrace, finalAssistantText, groupAlive, laneEvents, liveUnsettledLanes, pidAlive, processStartId, readManifest, scanWaves, sessionDirFor, sessionParentOf, startIdBatch, startTokenFromStatLine, usageRecordFor, waveSlugsIn, waveTerminal, waitForTerminal, writeManifestAtomic, findSessionFiles } from "../src/derive.ts";
 import { parseEvents, parseEventsTail } from "../src/events.ts";
 
 let failures = 0;
@@ -73,11 +73,25 @@ check("parseEvents throws on mid-file corruption", threw);
 
 // --- deriveLane ------------------------------------------------------------
 
-writeEvents([session, turn, assistantEnd({ input: 10, output: 2, cost: { total: 0.001 } }, "toolUse"), assistantEnd({ input: 5, output: 1, cost: { total: 0.002 } }, "stop"), '{"type":"agent_settled","aborted":false}']);
+writeEvents([
+	session,
+	turn,
+	assistantEnd({ input: 10, output: 2, cacheRead: 4, cost: { input: 0.001, output: 0.002, cacheRead: 0.0005, cacheWrite: 0, total: 0.0035 } }, "toolUse", { provider: "zai", model: "glm-5.3-flash" }),
+	assistantEnd({ input: 5, output: 1, totalTokens: 6, cost: { input: 0.0005, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.0015 } }, "stop", { provider: "zai", model: "glm-5.3-flash" }),
+	'{"type":"agent_settled","aborted":false}',
+]);
 let s = deriveLane(lane({ pid: process.pid, processStart: processStartId(process.pid) }), Date.now());
 check(
-	"settled: state + usage summed over assistant message_end + last stopReason",
-	s.state === "settled" && s.usage.input === 15 && s.usage.output === 3 && s.usage.cost === 0.003 && s.stopReason === "stop",
+	"settled: state + usage summed over assistant message_end (tokens, totalTokens, cost categories) + last stopReason",
+	s.state === "settled" &&
+		s.usage.input === 15 &&
+		s.usage.output === 3 &&
+		s.usage.cacheRead === 4 &&
+		s.usage.totalTokens === 22 && // 16 recomputed from a line that carried none; 6 carried
+		s.usage.cost.total === 0.0035 + 0.0015 &&
+		s.usage.cost.input === 0.001 + 0.0005 &&
+		s.usage.cost.cacheRead === 0.0005 &&
+		s.stopReason === "stop",
 	JSON.stringify(s),
 );
 check("settled: turns counted", s.turns === 1);
@@ -689,6 +703,43 @@ fs.rmSync(workDir3, { recursive: true, force: true });
 		"deriveLane fails soft on a corrupt transcript: failed/crashed, error names the fix",
 		s.state === "failed" && s.cause === "crashed" && /corrupt event line 2/.test(s.errTail ?? "") && /kill\/collect\/release remain available/.test(s.errTail ?? ""),
 		JSON.stringify(s.errTail),
+	);
+}
+
+// --- usageRecordFor --------------------------------------------------------
+
+{
+	const settled = (name: string, ...messages: string[]) => {
+		const p = path.join(tmp, `${name}.events.jsonl`);
+		fs.writeFileSync(p, [session, turn, ...messages, '{"type":"agent_settled","aborted":false}'].join("\n") + "\n");
+		return laneEvents(p).fold;
+	};
+	const fold = settled(
+		"usage-record",
+		assistantEnd({ input: 10, output: 2, totalTokens: 12, cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 } }, "stop", { provider: "zai", model: "glm-5.3-flash" }),
+	);
+	const r = usageRecordFor("w", "docs", "settled", fold);
+	check(
+		"usageRecordFor: the summed usage on the answering provider/model, noted wave/lane",
+		r !== undefined && r.kind === "subagent" && r.provider === "zai" && r.model === "glm-5.3-flash" && r.usage.totalTokens === 12 && r.usage.cost.total === 0.003 && r.note === "w/docs",
+		JSON.stringify(r),
+	);
+	check("usageRecordFor: the record owns its usage — the fold's stays the module's", r !== undefined && r.usage !== fold.usage && r.usage.cost !== fold.usage.cost);
+	check("usageRecordFor: a failed lane records too, noted (failed)", usageRecordFor("w", "docs", "failed", fold)?.note === "w/docs (failed)");
+	const neverAnswered = laneEvents(path.join(tmp, "no-such.events.jsonl")).fold;
+	check("usageRecordFor: no assistant message named a model → undefined", usageRecordFor("w", "ghost", "settled", neverAnswered) === undefined);
+	check(
+		"usageRecordFor: a model that reported no usage → undefined",
+		usageRecordFor("w", "docs", "settled", settled("zero-usage", assistantEnd({}, "stop", { provider: "zai", model: "glm-5.3-flash" }))) === undefined,
+	);
+	check(
+		"usageRecordFor: provider and model come from one message — a later message_end without provider never borrows the earlier one's",
+		usageRecordFor(
+			"w",
+			"docs",
+			"settled",
+			settled("mixed", assistantEnd({ input: 1, output: 1, totalTokens: 2 }, "stop", { provider: "zai", model: "a" }), assistantEnd({ input: 1, output: 1, totalTokens: 2 }, "stop", { model: "b" })),
+		) === undefined,
 	);
 }
 

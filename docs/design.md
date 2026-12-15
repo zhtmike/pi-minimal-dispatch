@@ -91,10 +91,10 @@ signal to re-read the positioning above, not to grow the surface.
 
 ## Compatibility posture
 
-- **Floor**: pi ≥ 1.7.0, Node ≥ 22.19.0, POSIX only (process groups, GNU
+- **Floor**: pi ≥ 1.8.0, Node ≥ 22.19.0, POSIX only (process groups, GNU
   `timeout`; process start times from `/proc/<pid>/stat` on Linux,
   `ps -o lstart=` on macOS). CI typechecks the host-API surface against
-  both the 1.7.0 floor and latest pi.
+  both the 1.8.0 floor and latest pi.
 - **What can break**: the lane protocol rides pi's CLI flags
   (`--mode json --session-dir --session-id --fork -ns -ne --tools --no-mcp
   --provider --model --thinking`), the persisted session files a continued lane forks
