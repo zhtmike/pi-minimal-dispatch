@@ -17,6 +17,7 @@ import { getCapabilities, hyperlink, Markdown, Text } from "@earendil-works/pi-t
 import { type DispatchConfig, loadConfig } from "./config.ts";
 import {
 	type LaneRecord,
+	type LaneUsageRecord,
 	type Manifest,
 	artifactPathFor,
 	currentOwner,
@@ -40,6 +41,7 @@ import {
 	sessionParentOf,
 	terminalState,
 	unconsumedTranscripts,
+	usageRecordFor,
 	waitForTerminal,
 	waveSlugsIn,
 	waveTerminal,
@@ -103,6 +105,9 @@ function stringEnum<T extends readonly string[]>(values: T, options?: { descript
 
 /** Stashed at factory time, read at tool-execute time — `pi.getSettings()` throws during factory execution. */
 let readSettings!: () => { defaultProvider?: string; defaultModel?: string };
+
+/** Stashed at factory time like readSettings — the `pi` handle is in scope only there. */
+let appendUsage!: (record: LaneUsageRecord) => void;
 
 /** Spawn one lane detached; a failure at any step becomes the record's spawnError, never a throw. */
 function spawnLane(workDir: string, wave: string, lane: LaneParams, cfg: DispatchConfig, timeoutBin: string, sessionDir: string, forkFrom?: string): LaneRecord {
@@ -488,15 +493,24 @@ const lanesTool = defineTool({
 				results.push({ name: lane.name, reason: `still running — lanes(wave='${params.wave}', action='wait') until terminal, then re-collect` });
 				continue;
 			}
-			// A corrupt transcript collects an empty suspect artifact — the wave stays releasable.
+			// A corrupt transcript collects an empty suspect artifact — releasable, with nothing accountable.
 			let text = "";
+			let fold: ReturnType<typeof laneEvents>["fold"] | undefined;
 			try {
-				text = laneEvents(lane.eventsPath).fold.lastText;
+				fold = laneEvents(lane.eventsPath).fold;
+				text = fold.lastText;
 			} catch {}
 			const { suspect, cause } = suspectOf(status, text);
 			const artifact = artifactPathFor(manifest, lane);
+			// The artifact is release's consumption marker, so its absence marks this collect as the
+			// lane's first — the one moment its usage joins this session; a re-collect finds it.
+			const firstCollect = !fs.existsSync(artifact);
 			const written = text.endsWith("\n") || text === "" ? text : text + "\n";
 			fs.writeFileSync(artifact, written);
+			if (firstCollect && fold !== undefined) {
+				const record = usageRecordFor(params.wave, lane.name, status.state, fold);
+				if (record !== undefined) appendUsage(record);
+			}
 			results.push({ name: lane.name, artifact, suspect, suspectCause: cause, stopReason: status.stopReason });
 			contents.set(lane.name, written);
 			snapshot.push(collectSnapshotEntry(lane.name, artifact, written));
@@ -596,7 +610,14 @@ export default function (pi: ExtensionAPI) {
 	// keeps this extension out of the lane while the rest of the user's setup loads.
 	if (process.env.PI_MINIMAL_DISPATCH_CHILD === "1") return;
 
+	// The pi floor, enforced at load: pi skips a throwing extension and keeps running, so a host
+	// without appendUsage loads nothing here instead of failing a collect after its lanes ran.
+	if (typeof pi.appendUsage !== "function") {
+		throw new Error("pi-minimal-dispatch requires pi ≥ 1.8.0 — pi.appendUsage is missing on this host; update pi");
+	}
+
 	readSettings = () => pi.getSettings();
+	appendUsage = (record) => pi.appendUsage(record);
 
 	pi.registerTool(dispatchTool);
 	pi.registerTool(lanesTool);

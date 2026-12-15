@@ -46,7 +46,7 @@ const st = (over: Partial<LaneStatus>): LaneStatus => ({
 	name: "lane",
 	state: "running",
 	turns: 1,
-	usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.001 },
+	usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12, cost: { input: 0.001, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.001 } },
 	lastEventAgeSec: 1,
 	...over,
 });

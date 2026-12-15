@@ -4,7 +4,7 @@ Guidance for AI agents working in this repository.
 
 ## What this is
 
-`pi-minimal-dispatch` is a [pi](https://pi.dev) extension (pi ≥ 1.7.0) with a
+`pi-minimal-dispatch` is a [pi](https://pi.dev) extension (pi ≥ 1.8.0) with a
 deliberately small surface: two tools (`dispatch`, `lanes`), one manifest
 format, one derivation core. Read [README.md](README.md) first, then
 [docs/api.md](docs/api.md) — together they are the user-facing contract.
@@ -72,7 +72,7 @@ node tests/release.test.ts    # must pass
 
 The pi host API surface used here — from `@earendil-works/pi-coding-agent`:
 `defineTool`, `getMarkdownTheme`, the `ExtensionAPI`/`AgentToolResult`
-types; on `ExtensionAPI`: `registerTool`, `registerCommand`, `session_start`/
+types; on `ExtensionAPI`: `registerTool`, `registerCommand`, `appendUsage`, `session_start`/
 `session_shutdown`, `ctx.ui.setStatus`/`notify`; `Type` from `typebox`;
 `getCapabilities`/`hyperlink`/`Markdown`/
 `Text` from `pi-tui`; plus a local `stringEnum` helper in place of pi-ai's — is

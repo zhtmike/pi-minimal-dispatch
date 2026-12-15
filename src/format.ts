@@ -105,7 +105,7 @@ export function formatLaneLine(s: LaneStatus): string {
 	if (s.cause) bits.push(`(${s.cause}${s.spawnError ? `: ${s.spawnError}` : ""})`);
 	if (s.overdue) bits.push("OVERDUE");
 	bits.push(s.turns === 1 ? "1 turn" : `${s.turns} turns`);
-	bits.push(`tok ${s.usage.input}in/${s.usage.output}out, $${s.usage.cost.toFixed(4)}`);
+	bits.push(`tok ${s.usage.input}in/${s.usage.output}out, $${s.usage.cost.total.toFixed(4)}`);
 	if (s.stopReason !== undefined) bits.push(`stop:${s.stopReason}`);
 	if (s.lastEventAgeSec !== null) bits.push(`last ${s.lastEventAgeSec}s ago`);
 	return `  ${bits.join(" · ")}` + (s.errTail ? `\n    err: ${s.errTail.replace(/\n/g, "\n    ")}` : "");
@@ -268,7 +268,7 @@ export function formatWaveList(scans: WaveScan[]): string {
 /** Wave-level header for `/lanes <wave>`: wall clock since dispatch + pure usage sums. */
 export function formatWaveHeader(wave: string, createdAt: string, statuses: LaneStatus[], now: number): string {
 	const usage = statuses.reduce(
-		(a, s) => ({ input: a.input + s.usage.input, output: a.output + s.usage.output, cost: a.cost + s.usage.cost }),
+		(a, s) => ({ input: a.input + s.usage.input, output: a.output + s.usage.output, cost: a.cost + s.usage.cost.total }),
 		{ input: 0, output: 0, cost: 0 },
 	);
 	const dur = formatDuration((now - Date.parse(createdAt)) / 1000);
@@ -298,7 +298,7 @@ export function formatLaneInspector(l: InspectorInput, renderPath: PathRenderer)
 	const bits: string[] = [];
 	if (id !== "") bits.push(id);
 	if (s.state !== "starting") bits.push(s.turns === 1 ? "1 turn" : `${s.turns} turns`);
-	if (s.state === "settled" || s.state === "failed") bits.push(`tok ${s.usage.input}in/${s.usage.output}out · $${s.usage.cost.toFixed(4)}`);
+	if (s.state === "settled" || s.state === "failed") bits.push(`tok ${s.usage.input}in/${s.usage.output}out · $${s.usage.cost.total.toFixed(4)}`);
 	if (s.stopReason !== undefined) bits.push(`stop:${s.stopReason}`);
 	if (s.lastEventAgeSec !== null) bits.push(`last ${s.lastEventAgeSec}s ago`);
 	if (bits.length > 0) head.push(`  ${bits.join(" · ")}`);

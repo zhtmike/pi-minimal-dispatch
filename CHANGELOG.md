@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.9.0 — 2026-12-15
+
+**Breaking: the pi floor is 1.8.0; `collect` books each lane's spend into
+the consuming session.** A wave of lanes burned real tokens and the
+dispatcher's own accounting showed none of it — the footer's cost, session
+stats and `/session`'s per-model breakdown counted only the parent's
+messages, and a lane's spend lived in its status table until `release`
+deleted the wave. pi 1.8.0 added `pi.appendUsage()` for exactly this case:
+usage a session's messages do not carry, "such as a subagent's". Now the
+first `collect` of a lane hands it one record — the summed tokens and cost
+of every assistant message in the lane's stream, in pi-ai's `Usage` shape
+with the per-category costs, attributed to the provider/model of the lane's
+last assistant message rather than the manifest's pin (a resumed lane
+restores its source's model, an unpinned lane runs the default), noted
+`<wave>/<lane>` with ` (failed)` when the lane failed — the manifest is
+gone after release, so the entry is what remains. A resumed lane's stream
+holds only its follow-up's turns, so its record is that spend; the
+source's was recorded when the source was collected. The record lands in
+the session that collects, so cost follows the artifact: a wave nobody
+collects costs its dispatcher nothing, and a later session adopting a wave
+records only lanes not yet collected. Exactly once per lane, keyed on the
+artifact's existence — the marker `release` already reads — so
+re-collects, `lane`-filtered subsets and adoption add nothing twice; a
+lane that never answered or reported no usage records nothing. Failed
+lanes record: the money was spent. Two live sessions collecting one wave
+at the same moment each record their own copy — no lock; that race needs
+two dispatchers on one wave. pi shows no transcript line for a usage
+entry (only cache warming gets a notice); the footer total simply moves.
+The lane's `Usage` fold now carries `totalTokens` and the cost categories
+it used to drop; the status table's `$` figure is unchanged
+(`cost.total`).
+
+`appendUsage` does not exist on pi 1.7.0, so the floor moves to 1.8.0: the
+extension refuses to load on an older host, naming the requirement — at
+load, not at a collect after lanes have run (pi skips a throwing
+extension and keeps running). CI typechecks against 1.8.0; the
+`compat-latest-pi` canary stays.
+
 ## 0.8.0 — 2026-12-10
 
 **A lane's model pin must be one of the dispatching session's scoped

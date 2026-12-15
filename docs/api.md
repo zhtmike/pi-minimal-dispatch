@@ -236,6 +236,18 @@ the `[next: … release …]` hint; release deletes the artifacts too, so copy
 out anything still needed first. The ownership guard applies too: a live
 foreign session's collect carries no release hint.
 
+`collect` is also where a lane's spend joins the consuming session: the first
+collect of a lane records its summed usage in the collecting session via
+pi's `pi.appendUsage`, attributed to the provider/model of the lane's last
+assistant message — the footer's cost, session stats and `/session`'s
+per-model breakdown count it; pi adds no transcript line. Once per lane,
+keyed on the artifact's existence (the marker `release` reads): a
+re-collect, a `lane`-filtered subset, or a later session adopting an
+already-collected wave adds nothing twice. A failed lane records too — its
+note reads `<wave>/<lane> (failed)`; a lane that never answered or reported
+no usage records nothing. Two live sessions collecting one wave at the same
+moment each record their own copy.
+
 `inlineMaxBytes: N` (default 0 — never inline) inlines a non-suspect lane's
 artifact content after its line in the text output when the artifact is ≤ N
 bytes, fenced with one more backtick than the content's longest fence run
