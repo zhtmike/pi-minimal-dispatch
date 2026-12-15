@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.1 — 2026-12-15
+
+The footer is per session. A session starting in a new process adopted every
+wave in the default workDir — another session's lanes in its footer — and an
+in-process `/new`, `/resume` or `/fork` carried the previous session's
+tracked set over, because pi caches the extension factory across session
+replacement. Now `session_start` rebuilds the set from the waves the session
+itself dispatched (`owner.sid`): a resumed session's live lanes still reach
+the footer without a `lanes` call, a new or forked session (a new session id)
+inherits nothing, and another session's wave reaches the footer only through
+a `lanes` call. A session that tracks nothing also clears the footer text the
+last one left — pi clears extension statuses on a session switch in
+interactive mode only, so in RPC mode the line stayed for good.
+
 ## 0.9.0 — 2026-12-15
 
 **Breaking: the pi floor is 1.8.0; `collect` books each lane's spend into

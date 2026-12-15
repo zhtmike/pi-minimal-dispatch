@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type LaneRecord, type Manifest, deriveLane, deriveLanes, deriveTrace, finalAssistantText, groupAlive, laneEvents, liveUnsettledLanes, pidAlive, processStartId, readManifest, scanWaves, sessionDirFor, sessionParentOf, startIdBatch, startTokenFromStatLine, usageRecordFor, waveSlugsIn, waveTerminal, waitForTerminal, writeManifestAtomic, findSessionFiles } from "../src/derive.ts";
+import { type LaneRecord, type Manifest, type WaveOwner, deriveLane, deriveLanes, deriveTrace, finalAssistantText, groupAlive, laneEvents, liveUnsettledLanes, ownedWavesIn, pidAlive, processStartId, readManifest, scanWaves, sessionDirFor, sessionParentOf, startIdBatch, startTokenFromStatLine, usageRecordFor, waveSlugsIn, waveTerminal, waitForTerminal, writeManifestAtomic, findSessionFiles } from "../src/derive.ts";
 import { parseEvents, parseEventsTail } from "../src/events.ts";
 
 let failures = 0;
@@ -573,6 +573,42 @@ fs.rmSync(workDir3, { recursive: true, force: true });
 		beta.ok === false && typeof beta.error === "string" && beta.error.length > 0,
 		JSON.stringify(beta),
 	);
+}
+
+// --- ownedWavesIn: the statusbar's per-session adoption set -------------------------
+
+{
+	const dir = path.join(tmp, "owned");
+	fs.mkdirSync(dir, { recursive: true });
+	const liveSelf = { pid: process.pid, host: os.hostname(), lstart: processStartId(process.pid) };
+	const owners: Record<string, WaveOwner | undefined> = {
+		mine: { sid: "self", ...liveSelf },
+		sibling: { sid: "other", ...liveSelf }, // live-foreign
+		orphan: { sid: "other", pid: deadPid, host: os.hostname(), lstart: "whenever" }, // dead dispatcher
+		remote: { sid: "other", pid: process.pid, host: "elsewhere", lstart: liveSelf.lstart }, // foreign-host
+		legacy: undefined, // pre-owner manifest
+		malformed: { sid: "self", pid: 0, host: os.hostname(), lstart: liveSelf.lstart }, // own sid, unusable record
+	};
+	for (const [wave, owner] of Object.entries(owners)) {
+		writeManifestAtomic({
+			version: 1, wave, workDir: dir, createdAt: new Date().toISOString(), owner,
+			lanes: [{ name: "one", briefPath: "/dev/null", eventsPath: path.join(dir, `${wave}-one.events.jsonl`), errPath: path.join(dir, `${wave}-one.err`), pid: null, processStart: null, startedAt: new Date().toISOString(), deadlineSec: 900, spawned: false }],
+		});
+	}
+	fs.writeFileSync(path.join(dir, "corrupt-manifest.json"), "{corrupt");
+	const mine = ownedWavesIn(dir, "self", os.hostname());
+	check(
+		"ownedWavesIn: a session adopts only the waves it dispatched — not a live or dead sibling's, a foreign host's, a pre-owner or malformed record's, nor a corrupt manifest",
+		JSON.stringify(mine) === JSON.stringify(["mine"]),
+		JSON.stringify(mine),
+	);
+	const theirs = ownedWavesIn(dir, "other", os.hostname());
+	check(
+		"ownedWavesIn: the sibling session sees exactly its own waves — whatever their dispatcher's liveness or host",
+		JSON.stringify(theirs) === JSON.stringify(["orphan", "remote", "sibling"]),
+		JSON.stringify(theirs),
+	);
+	check("ownedWavesIn: a missing dir is no waves, not a throw", ownedWavesIn(path.join(tmp, "nope-owned"), "self", os.hostname()).length === 0);
 }
 
 // --- session files: where pi persists a lane, and what a fork records --------------

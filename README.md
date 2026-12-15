@@ -168,9 +168,12 @@ rules: [docs/api.md](docs/api.md#configuration).
 ## Status bar & `/lanes`
 
 While any tracked lane runs — or has failed and the wave is not yet
-released — the footer shows one line. A session starting in a new process
-(`pi --session`, `/resume` after an exit) adopts the default workDir's waves
-at start, so its live lanes reach the footer without a `lanes` call:
+released — the footer shows one line. Tracking is per session: the footer
+shows the waves a session dispatched and any it observes through a `lanes`
+call; a `/new` or forked session inherits nothing. A session starting in a
+new process (`pi --session`, `/resume` after an exit) adopts its waves in
+the default workDir at start, so its live lanes reach the footer without a
+`lanes` call:
 
 ```text
 [lanes: 2 running · 1 failed (deadline) · 1 settled]

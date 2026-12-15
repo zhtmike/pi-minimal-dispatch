@@ -863,6 +863,22 @@ export function waveSlugsIn(workDir: string): string[] {
 }
 
 /**
+ * Wave slugs in `workDir` that session `sid` dispatched (`ownerStatus` = `own`) — the statusbar's
+ * adoption set at session start. An unreadable manifest contributes nothing.
+ */
+export function ownedWavesIn(workDir: string, sid: string, currentHost: string): string[] {
+	const out: string[] = [];
+	for (const wave of waveSlugsIn(workDir)) {
+		try {
+			if (ownerStatus(readManifest(workDir, wave).owner, sid, currentHost) === "own") out.push(wave);
+		} catch {
+			// corrupt manifest: not adopted — /lanes and the lanes tool surface the error loudly
+		}
+	}
+	return out;
+}
+
+/**
  * Scan `workDirs` (deduped) for wave manifests, fail-soft per wave: a corrupt
  * manifest is listed with its error. Pure derivation per found wave.
  */

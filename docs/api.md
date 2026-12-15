@@ -335,10 +335,13 @@ sessions see status through the tool alone.
 ### Status bar
 
 While any tracked lane runs — or has failed and the wave is not yet
-released — the footer shows one line. A session starting in a new process
-(`pi --session`, `/resume` after an exit) adopts the default workDir's waves
-at start — live lanes reach the footer without a `lanes` call; a custom
-workDir is adopted by the first call that names it. Segments sit in a fixed order,
+released — the footer shows one line. Tracking is per session: the footer
+shows the waves a session dispatched — `owner.sid` is its session id — and
+any it observes through a `lanes` call; a `/new` or forked session inherits
+nothing (a fork mints a new session id). A session starting in a new process
+(`pi --session`, `/resume` after an exit) adopts its waves in the default
+workDir at start — live lanes reach the footer without a `lanes` call; a
+custom workDir is adopted by the first call that names it. Segments sit in a fixed order,
 empty ones dropped: `[telemetry | running-count] · [idle/overdue badge] ·
 [failed badge] · [settled/failed counts]`.
 
