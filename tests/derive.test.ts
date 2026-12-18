@@ -96,6 +96,45 @@ check(
 );
 check("settled: turns counted", s.turns === 1);
 
+// --- error-terminated: pi settles after an exhausted auto-retry; the stopReason decides ---
+const errMsg = '429: {"code":"1302","message":"Rate limit reached for requests"}';
+writeEvents([
+	session,
+	turn,
+	assistantEnd({ input: 7, output: 1 }, "toolUse", { provider: "zai", model: "glm-5.3-flash" }),
+	assistantEnd({ input: 0 }, "error", { provider: "zai", model: "glm-5.3-flash", errorMessage: errMsg }),
+	JSON.stringify({ type: "auto_retry_end", success: false, attempt: 3, finalError: errMsg }),
+	'{"type":"agent_settled","aborted":false}',
+]);
+s = deriveLane(lane({ pid: process.pid, processStart: processStartId(process.pid) }), Date.now());
+check(
+	"error-settled: failed/error with the transcript's error as the tail, usage and turns kept, even while the pid lives",
+	s.state === "failed" && s.cause === "error" && s.errTail === errMsg && s.stopReason === "error" && s.usage.input === 7 && s.turns === 1,
+	JSON.stringify(s),
+);
+
+writeEvents([
+	session,
+	turn,
+	assistantEnd({ input: 3 }, "error", { errorMessage: errMsg }),
+	assistantEnd({ input: 5 }, "stop", { content: [{ type: "text", text: "recovered" }] }),
+	'{"type":"agent_settled","aborted":false}',
+]);
+s = deriveLane(lane({ pid: process.pid, processStart: processStartId(process.pid) }), Date.now());
+check(
+	"error-settled: a recovered auto-retry (a later message ends stop) stays settled with no cause",
+	s.state === "settled" && s.cause === undefined && s.stopReason === "stop" && s.errTail === undefined,
+	JSON.stringify(s),
+);
+
+writeEvents([session, turn, assistantEnd({ input: 0 }, "error", { errorMessage: "x".repeat(400) }), '{"type":"agent_settled","aborted":false}']);
+s = deriveLane(lane({ pid: process.pid, processStart: processStartId(process.pid) }), Date.now());
+check(
+	"error-settled: a long error message is width-capped like an .err tail",
+	s.state === "failed" && s.errTail?.length === 301 && s.errTail.endsWith("…"),
+	s.errTail?.length.toString(),
+);
+
 writeEvents([session, turn, assistantEnd({ input: 7 }, "toolUse")]);
 s = deriveLane(lane({ pid: process.pid, processStart: processStartId(process.pid) }), Date.now());
 check("running: alive + session header, no agent_settled", s.state === "running" && !s.overdue);
@@ -486,6 +525,30 @@ writeAnyEvents(fastLane, [sessionHeader, { type: "agent_settled" }]);
 		"wait-hold: all-terminal returns immediately",
 		statuses.every((s) => s.state !== "running") && elapsed < 1500,
 		JSON.stringify(statuses.map((s) => `${s.name}:${s.state}`)) + ` elapsed ${elapsed}ms`,
+	);
+}
+
+// wait-all: an error-settled lane (a provider 429 after exhausted retries) wakes all-mode like a crash does.
+{
+	writeAnyEvents(fastLane, runningEvents);
+	writeAnyEvents(slowLane, [
+		sessionHeader,
+		{ type: "turn_start" },
+		{ type: "message_end", message: { role: "assistant", stopReason: "error", usage: {}, content: [], errorMessage: "429: rate limited" } },
+		{ type: "agent_settled", aborted: false },
+	]);
+	const t0 = Date.now();
+	const statuses = await waitForTerminal(workDir3, "any", 10000, 50, undefined, "all");
+	const elapsed = Date.now() - t0;
+	const slow = statuses.find((s) => s.name === "slow")!;
+	check(
+		"wait-all: an error-settled lane wakes all-mode within ~pollMs, never sat on behind a running sibling",
+		statuses.find((s) => s.name === "fast")!.state === "running" &&
+			slow.state === "failed" &&
+			slow.cause === "error" &&
+			slow.errTail === "429: rate limited" &&
+			elapsed < 2500,
+		JSON.stringify(statuses.map((s) => `${s.name}:${s.state}:${s.cause}`)) + ` elapsed ${elapsed}ms`,
 	);
 }
 

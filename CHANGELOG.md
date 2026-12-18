@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.9.3 — 2026-12-18
+
+Two of the four action-bound `lanes` parameters account for every recorded
+parameter refusal — 58 across some 3,150 `lanes` calls: `lane` 30 times,
+`inlineMaxBytes` 28 — while `waitMode` and `waitSec` never did: their names carry their action, and
+the other two carried it neither in their names nor in their descriptions
+("Target only these lanes" reads as a wait scope; nothing on `inlineMaxBytes`
+said collect). Seventeen of the nineteen audited `lane` slips restated the
+whole wave — the list copy-forwarded from `dispatch` — so this was not a
+request for scoped waiting. Every refusal named its fix and the caller
+re-issued in one turn, at the price of a wasted model turn. Now one table in
+`src/lane.ts`, `PARAM_ACTIONS`, is the single source for the validator (which
+loops over it with the same messages) and for both parameter descriptions,
+which name their actions from it: `Target only these lanes (kill, collect)`
+and `inline … (collect only; …)`. A `wait` carrying `lane` is still refused —
+two of some eleven hundred recorded waits asked for a lane-scoped wait.
+
+## 0.9.2 — 2026-12-18
+
+A lane that died of a provider error read as a clean finish. pi settles the
+agent loop after its auto-retries are exhausted — a wave of 19 lanes on one
+model hit the provider's concurrency limit (`429`), each lane retried three
+times and gave up, and every one emitted `agent_settled` — and `settled` was
+derived from that event alone, whatever the terminal stop reason. Fifteen
+dead lanes therefore showed `settled · stop:error`; `wait` in mode `all`,
+which promises to wake on any failure, sat on them for ten minutes behind the
+four survivors; the footer showed no `failed` badge; and the `collect` hint
+read as success — the dispatcher spent four forensic shell calls over the
+event streams to learn what the table already held. Now a settle that
+follows an `error` stop derives `failed`/`error` with the transcript's own
+error message (`429: {"code":"1302",…}`) as its `errTail` — the `.err` file
+holds only pi's session notice — so `wait` wakes at the poll cadence, the
+footer badges, `collect` marks the artifact `failed:error` with its spend
+still booked, and `release` stays available. A lane whose retry recovered (a
+later message ends `stop`) is still `settled`. The `[next: …]` hint after
+`status`/`wait` now reads the table: a failure behind lanes still running
+chains `waitMode: "hold"`; a terminal wave with failures still chains
+`collect`, tallying the failed lanes by cause and naming both rerun paths — a
+new slug, or `resume` for a lane that had made progress. The `release`
+refusal for unconsumed transcripts now says what collecting a failed lane
+does — it collects as SUSPECT and books its spend — after a dispatcher
+lane-scoped `collect` to the survivors, was refused at `release`, and lost
+the failed lanes' spend to a scratch cleanup.
+
 ## 0.9.1 — 2026-12-15
 
 The footer is per session. A session starting in a new process adopted every

@@ -23,6 +23,7 @@ import {
 	lanesCompletions,
 	missingBriefs,
 	missingBriefsError,
+	PARAM_ACTIONS,
 	parseLanesArgs,
 	resolveExecutable,
 	resolveLaneFilter,
@@ -325,6 +326,24 @@ check(
 check(
 	"action params: waitMode value itself is validated on wait",
 	throwsWith(() => assertActionParams("wait", { waitMode: "bogus" }), `waitMode must be "all", "hold", or "any"`),
+);
+check(
+	"action params: the table is the one source — every action×parameter pair refuses exactly where the table says",
+	(() => {
+		const sample = { lane: ["a"], waitMode: "any", waitSec: 1, inlineMaxBytes: 0 };
+		for (const action of ["status", "wait", "kill", "collect", "release"]) {
+			for (const [name, value] of Object.entries(sample) as [keyof typeof sample, unknown][]) {
+				let refused = false;
+				try {
+					assertActionParams(action, { [name]: value });
+				} catch {
+					refused = true;
+				}
+				if (refused !== !PARAM_ACTIONS[name].includes(action)) return false;
+			}
+		}
+		return true;
+	})(),
 );
 check(
 	"resolveWaitMode: forwards the validated enum and defaults to all — the tool layer's single forwarding call",

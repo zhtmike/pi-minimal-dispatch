@@ -517,33 +517,31 @@ export type LanesParamSet = {
 };
 
 /**
+ * The actions each action-bound `lanes` parameter applies to — the one source
+ * for the validator below and the parameter descriptions in the tool schema.
+ */
+export const PARAM_ACTIONS: Record<keyof LanesParamSet, readonly string[]> = {
+	lane: ["kill", "collect"],
+	waitMode: ["wait"],
+	waitSec: ["wait"],
+	inlineMaxBytes: ["collect"],
+};
+
+/**
  * Action×parameter compatibility at the tool boundary: a parameter an action
  * does not accept is an error naming the actions that do — silent ignore is a
  * silent fallback. Enum values are checked here too: the host schema constrains
  * well-behaved models, not bugs.
  */
 export function assertActionParams(action: string, params: LanesParamSet): void {
-	if (params.lane !== undefined && action !== "kill" && action !== "collect") {
-		throw new Error(`parameter 'lane' is not accepted by action '${action}' — it applies only to: kill, collect`);
-	}
-	if (params.waitMode !== undefined) {
-		if (action !== "wait") {
-			throw new Error(`parameter 'waitMode' is not accepted by action '${action}' — it applies only to: wait`);
-		}
-		resolveWaitMode(params.waitMode);
-	}
-	if (params.waitSec !== undefined) {
-		if (action !== "wait") {
-			throw new Error(`parameter 'waitSec' is not accepted by action '${action}' — it applies only to: wait`);
+	for (const name of Object.keys(PARAM_ACTIONS) as (keyof LanesParamSet)[]) {
+		if (params[name] !== undefined && !PARAM_ACTIONS[name].includes(action)) {
+			throw new Error(`parameter '${name}' is not accepted by action '${action}' — it applies only to: ${PARAM_ACTIONS[name].join(", ")}`);
 		}
 	}
-	if (params.inlineMaxBytes !== undefined) {
-		if (action !== "collect") {
-			throw new Error(`parameter 'inlineMaxBytes' is not accepted by action '${action}' — it applies only to: collect`);
-		}
-		if (typeof params.inlineMaxBytes !== "number" || !Number.isInteger(params.inlineMaxBytes) || params.inlineMaxBytes < 0) {
-			throw new Error(`inlineMaxBytes must be an integer >= 0, got ${String(params.inlineMaxBytes)}`);
-		}
+	if (params.waitMode !== undefined) resolveWaitMode(params.waitMode);
+	if (params.inlineMaxBytes !== undefined && (typeof params.inlineMaxBytes !== "number" || !Number.isInteger(params.inlineMaxBytes) || params.inlineMaxBytes < 0)) {
+		throw new Error(`inlineMaxBytes must be an integer >= 0, got ${String(params.inlineMaxBytes)}`);
 	}
 }
 

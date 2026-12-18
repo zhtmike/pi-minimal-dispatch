@@ -46,7 +46,7 @@ export type WaveOwner = {
 	lstart: string;
 };
 
-export type LaneFailureCause = "spawn" | "killed" | "deadline" | "crashed";
+export type LaneFailureCause = "spawn" | "killed" | "deadline" | "crashed" | "error";
 
 /** A lane's summed usage in pi-ai's `Usage` shape, so a collected record is a faithful copy of what pi would have written. */
 export type Usage = {
@@ -385,6 +385,11 @@ const ERR_TAIL_BYTES = 8192;
 const ERR_TAIL_LINES = 5;
 const ERR_LINE_MAX_CHARS = 300;
 
+/** One err line, width-capped — `.err` tails and transcript error messages share the cap. */
+function capErrLine(l: string): string {
+	return l.length > ERR_LINE_MAX_CHARS ? `${l.slice(0, ERR_LINE_MAX_CHARS)}…` : l;
+}
+
 /** Last few err lines, byte- and width-bounded — a tail read, never the whole file. */
 function errTailFor(lane: LaneRecord): string | undefined {
 	let st: fs.Stats;
@@ -412,7 +417,7 @@ function errTailFor(lane: LaneRecord): string | undefined {
 	if (lines.length === 0) return undefined;
 	return lines
 		.slice(-ERR_TAIL_LINES)
-		.map((l) => (l.length > ERR_LINE_MAX_CHARS ? `${l.slice(0, ERR_LINE_MAX_CHARS)}…` : l))
+		.map(capErrLine)
 		.join("\n");
 }
 
@@ -432,6 +437,8 @@ type LaneFold = {
 	/** Thinking level of that same message_end — one without it (a non-thinking model) clears a stale level. */
 	lastEndThinking?: string;
 	stopReason?: string;
+	/** Error text of the last assistant message that ended in `error`. */
+	errorMessage?: string;
 	/** Open tool calls keyed by id in start order; the last value is the tool running now. */
 	openTools: Map<string, string>;
 	lastText: string;
@@ -470,6 +477,7 @@ function foldInto(fold: LaneFold, events: LaneEvent[], from: number): void {
 			fold.usage.cost.cacheWrite += c.cacheWrite ?? 0;
 			fold.usage.cost.total += c.total ?? 0;
 			if (typeof message.stopReason === "string") fold.stopReason = message.stopReason;
+			if (message.stopReason === "error") fold.errorMessage = typeof message.errorMessage === "string" ? message.errorMessage : undefined;
 			// The last assistant message carrying a model is authoritative for identity.
 			if (typeof message.model === "string") {
 				fold.lastModel = message.model;
@@ -657,7 +665,13 @@ function laneStatus(lane: LaneRecord, now: number, fold: LaneFold, mtimeMs: numb
 	if (fold.openTools.size > 0) base.inflightTool = [...fold.openTools.values()].at(-1);
 
 	const pastDeadline = now > Date.parse(lane.startedAt) + lane.deadlineSec * 1000;
-	if (fold.settled) return { ...base, state: "settled" };
+	if (fold.settled) {
+		// pi settles after an exhausted auto-retry too: the terminal stopReason decides, not the settle.
+		if (fold.stopReason === "error") {
+			return { ...base, state: "failed", cause: "error", errTail: fold.errorMessage === undefined ? undefined : capErrLine(fold.errorMessage) };
+		}
+		return { ...base, state: "settled" };
+	}
 	if (!alive) {
 		if (lane.killedAt) return { ...base, cause: "killed" };
 		if (pastDeadline) return { ...base, cause: "deadline" };
@@ -715,7 +729,7 @@ export function deriveLanes(lanes: LaneRecord[], now: number): LaneStatus[] {
 }
 
 /** Whether a lane state will not change on its own — the wait/terminal family's one predicate. */
-export function terminalState(s: LaneStatus): boolean {
+export function terminalState(s: Pick<LaneStatus, "state">): boolean {
 	return s.state === "settled" || s.state === "failed";
 }
 

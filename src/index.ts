@@ -40,7 +40,6 @@ import {
 	scanWaves,
 	sessionDirFor,
 	sessionParentOf,
-	terminalState,
 	unconsumedTranscripts,
 	usageRecordFor,
 	waitForTerminal,
@@ -85,6 +84,7 @@ import {
 	lanesCompletions,
 	missingBriefs,
 	missingBriefsError,
+	PARAM_ACTIONS,
 	parseLanesArgs,
 	resolveExecutable,
 	resolveLaneFilter,
@@ -180,7 +180,7 @@ const dispatchTool = defineTool({
 		"A lane's brief is its entire prompt — inline (`brief`) or a file (`briefPath`); write briefs first; state in the brief that the lane's final message is its deliverable; " +
 		"a lane sees nothing else: no skills, no session context, read-only tools unless granted more, never the dispatch tool. " +
 		"The workDir is shared across sessions — park briefs under a subdirectory unique to this session. " +
-		"Then wait, collect artifacts when settled, release the wave when done.",
+		"Then wait, collect artifacts when terminal, release the wave when done.",
 	parameters: Type.Object({
 		wave: Type.String({ description: "Wave slug" }),
 		lanes: Type.Array(
@@ -339,7 +339,7 @@ const lanesTool = defineTool({
 		lane: Type.Optional(
 			Type.Array(Type.String(), {
 				minItems: 1,
-				description: "Target only these lanes",
+				description: `Target only these lanes (${PARAM_ACTIONS.lane.join(", ")})`,
 			}),
 		),
 		waitMode: Type.Optional(
@@ -349,7 +349,7 @@ const lanesTool = defineTool({
 		inlineMaxBytes: Type.Optional(
 			Type.Integer({
 				minimum: 0,
-				description: "inline each non-suspect artifact's content when it fits in N bytes (default 0 — never inline)",
+				description: `inline each non-suspect artifact's content when it fits in N bytes (${PARAM_ACTIONS.inlineMaxBytes.join(", ")} only; default 0 — never inline)`,
 			}),
 		),
 		workDir: Type.Optional(Type.String({ description: "Directory holding the manifest (config default: .pi/work)" })),
@@ -368,9 +368,10 @@ const lanesTool = defineTool({
 		if (action === "status") {
 			const now = Date.now();
 			const statuses = deriveLanes(manifest.lanes, now);
-			// Same terminal gate as wait: collect is unblocked, so the peek chains the hint too.
+			// Same gate as wait: the hint chains once the wave is terminal or a failure has surfaced.
+			const hint = waitNextHint(params.wave, statuses);
 			return {
-				content: [{ type: "text", text: formatWaveStatus(params.wave, statuses) + (statuses.every(terminalState) ? `\n${waitNextHint(params.wave)}` : "") }],
+				content: [{ type: "text", text: formatWaveStatus(params.wave, statuses) + (hint === undefined ? "" : `\n${hint}`) }],
 				structuredContent: { wave: params.wave, lanes: statuses },
 				details: { wave: params.wave },
 			};
@@ -379,9 +380,10 @@ const lanesTool = defineTool({
 		if (action === "wait") {
 			// A timeout is a normal status result with running lanes, never an error.
 			const statuses = await waitForTerminal(workDir, params.wave, (params.waitSec ?? 300) * 1000, cfg.pollMs, signal, resolveWaitMode(params.waitMode));
-			// The hint chains the workflow only when nothing is left to wait for.
+			// The hint chains the workflow once nothing is left to wait for, or a failure has surfaced.
+			const hint = waitNextHint(params.wave, statuses);
 			return {
-				content: [{ type: "text", text: formatWaveStatus(params.wave, statuses) + (statuses.every(terminalState) ? `\n${waitNextHint(params.wave)}` : "") }],
+				content: [{ type: "text", text: formatWaveStatus(params.wave, statuses) + (hint === undefined ? "" : `\n${hint}`) }],
 				structuredContent: { wave: params.wave, lanes: statuses },
 				details: { wave: params.wave },
 			};
@@ -460,7 +462,7 @@ const lanesTool = defineTool({
 			const unconsumed = unconsumedTranscripts(manifest);
 			if (unconsumed.length > 0) {
 				throw new Error(
-					`wave '${params.wave}' has unconsumed lane transcripts (${unconsumed.join(", ")}) — collect first; a human may clean up by hand`,
+					`wave '${params.wave}' has unconsumed lane transcripts (${unconsumed.join(", ")}) — collect first: failed lanes collect as SUSPECT and book their spend; a human may clean up by hand`,
 				);
 			}
 			const { deleted, absent } = releaseWave(manifest);

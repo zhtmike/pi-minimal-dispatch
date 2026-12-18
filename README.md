@@ -199,8 +199,8 @@ event was seen — **success is `collect` with `suspect: false`**.
 |---|---|
 | `starting` | spawned, no session header yet |
 | `running` | events flowing (`overdue: true` once past deadline) |
-| `settled` | `agent_settled` emitted (any stop reason — success is `collect` with `suspect: false`) |
-| `failed` | cause: `spawn` (nothing ran) · `killed` (tombstoned) · `deadline` (leash fired) · `crashed` (`.err` tail attached) |
+| `settled` | `agent_settled` emitted on a non-error stop reason (success is `collect` with `suspect: false`) |
+| `failed` | cause: `spawn` (nothing ran) · `killed` (tombstoned) · `deadline` (leash fired) · `crashed` (`.err` tail attached) · `error` (settled on a provider error after pi's retries — a 429 — with the transcript's message attached) |
 
 How lanes are spawned, what the manifest records, and why state is never
 stored: [Mechanics in docs/design.md](docs/design.md#mechanics).
