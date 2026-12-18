@@ -3,13 +3,13 @@
  * shared by the dispatch result, the `lanes` tool, the `/lanes` command, and the statusbar.
  */
 
-import { type LaneRecord, type LaneStatus, type TraceSummary, type WaveScan } from "./derive.ts";
+import { type LaneRecord, type LaneStatus, type TraceSummary, type WaveScan, terminalState } from "./derive.ts";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
 /**
  * Suspect flag with its first-applicable cause: `failed:<cause>` (killed/
- * deadline/crashed — spawn-failed lanes are refused before this), `empty`
+ * deadline/crashed/error — spawn-failed lanes are refused before this), `empty`
  * (no final assistant text), `stop:<stopReason>` (terminal message stop
  * reason ≠ `stop`). The cause is informational rendering; the boolean is
  * the stable flag.
@@ -124,9 +124,35 @@ export function dispatchNextHint(wave: string): string {
 	);
 }
 
-/** One bracketed line appended to a wait result that left nothing to wait for — collect is unblocked. */
-export function waitNextHint(wave: string): string {
-	return `[next: lanes(wave='${wave}', action='collect') — writes each lane's final message to an artifact; release the wave when done]`;
+/**
+ * One bracketed line chaining the next action after a status/wait result:
+ * `hold` when a failure surfaced behind lanes still running, `collect` once
+ * nothing is left to wait for — failed lanes tallied by cause, with their rerun
+ * paths. Undefined while lanes run clean: nothing to chain yet.
+ */
+export function waitNextHint(wave: string, statuses: readonly Pick<LaneStatus, "state" | "cause">[]): string | undefined {
+	const failed = statuses.filter((s) => s.state === "failed");
+	const terminal = statuses.every(terminalState);
+	if (failed.length === 0 && !terminal) return undefined;
+	const tally = failed.length === 0 ? "" : `${failed.length} failed (${countCauses(failed)})`;
+	if (!terminal) {
+		return `[next: lanes(wave='${wave}', action='wait', waitMode='hold') — ${tally} while lanes still run; hold sits out known failures until the rest are terminal]`;
+	}
+	if (failed.length === 0) {
+		return `[next: lanes(wave='${wave}', action='collect') — writes each lane's final message to an artifact; release the wave when done]`;
+	}
+	return (
+		`[next: lanes(wave='${wave}', action='collect') — writes each lane's final message to an artifact; ${tally}: their artifacts collect SUSPECT — ` +
+		"re-run them under a new slug, or continue one that had made progress with resume; release the wave when done]"
+	);
+}
+
+/** `"(error)"` for one cause, `"14 error, 1 deadline"` for several — failed lanes counted by cause, first-seen order. */
+function countCauses(failed: readonly Pick<LaneStatus, "cause">[]): string {
+	const n = new Map<string, number>();
+	for (const f of failed) n.set(f.cause ?? "unknown", (n.get(f.cause ?? "unknown") ?? 0) + 1);
+	if (n.size === 1) return [...n.keys()][0];
+	return [...n].map(([cause, k]) => `${k} ${cause}`).join(", ");
 }
 
 /** One bracketed line appended to a fully-collected result — release is unblocked and deletes the artifacts too. */

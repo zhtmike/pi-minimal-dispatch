@@ -24,6 +24,8 @@ export type StreamMessage = {
 	thinkingLevel?: string;
 	usage?: UsageDelta;
 	content?: ContentBlock[];
+	/** Provider error text when `stopReason` is `error` (a 429 body, a dropped connection…). */
+	errorMessage?: string;
 };
 
 export type LaneEvent = { type: string } & Record<string, unknown>;

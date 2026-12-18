@@ -134,16 +134,20 @@ there are none).
 
 ### `status`
 
-Per-lane `structuredContent` entries. Note: `settled` only means the
-`agent_settled` event was seen — success is `collect` returning
-`suspect: false`. A result with every lane terminal ends with the same
-`[next: … collect …]` hint `wait` emits.
+Per-lane `structuredContent` entries. Note: `settled` means the
+`agent_settled` event followed a non-error stop — success is still `collect`
+returning `suspect: false`. A settle on an error (a provider 429 after pi's
+auto-retries, a dropped connection) is `failed`/`error`, so it wakes `wait` and
+badges the statusbar like any failure. A result with every lane terminal ends
+with the same `[next: …]` hint `wait` emits: `collect`, failed lanes tallied by
+cause with their rerun paths; a failure surfaced behind lanes still running
+chains `waitMode: "hold"` instead; a clean run still in progress chains nothing.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `name` | string | lane slug |
 | `state` | string | `starting` \| `running` \| `settled` \| `failed` |
-| `cause` | string? | for `failed`: `spawn` · `killed` · `deadline` · `crashed` (a death after the deadline is `deadline` even when the process crashed) |
+| `cause` | string? | for `failed`: `spawn` · `killed` · `deadline` · `crashed` (a death after the deadline is `deadline` even when the process crashed) · `error` (settled on an error — pi's auto-retries exhausted — with the transcript's message as `errTail`) |
 | `overdue` | boolean? | alive past its deadline (leash misfire) — informational |
 | `turns` | number | turn count so far — a continued lane counts its own process, never the forked history |
 | `usage` | object | run totals summed over this process's assistant messages: `{input, output, cacheRead, cacheWrite, cost}` — a continued lane's forked history is context, not usage |
@@ -153,7 +157,7 @@ Per-lane `structuredContent` entries. Note: `settled` only means the
 | `lastEventAgeSec` | number? | seconds since the events file last grew — the stuck-lane signal |
 | `inflightTool` | string? | the lane's current tool — the latest `tool_execution_start` with no matching `_end` (`_start` carries no timestamp, so no tool age is derivable) |
 | `spawnError` | string? | why a `spawn`-failed lane never started |
-| `errTail` | string? | last ≤5 `.err` lines for `crashed` lanes, each width-capped — a fresh lane's `.err` opens with pi's one-line session-creation notice (`Warning: No project session found with id …; creating a new session with that id.`), which is not a fault; a corrupt transcript names its parse error here and the lane derives `failed`/`crashed` (fail-soft per lane: kill, collect, and release stay available for the wave) |
+| `errTail` | string? | last ≤5 `.err` lines for `crashed` lanes, each width-capped — a fresh lane's `.err` opens with pi's one-line session-creation notice (`Warning: No project session found with id …; creating a new session with that id.`), which is not a fault; the transcript's own error message, width-capped the same way, for `error` lanes; a corrupt transcript names its parse error here and the lane derives `failed`/`crashed` (fail-soft per lane: kill, collect, and release stay available for the wave) |
 
 ### `wait`
 
@@ -161,9 +165,9 @@ Holds the tool call open, re-reading the manifest and re-deriving state every
 `pollMs`, until every lane is `settled`, any lane has failed, `waitSec`
 (default 300, max 3600) elapses, or the call is cancelled — then returns
 exactly the `status` payload. A failure wakes the call at the poll cadence:
-a crashed lane is never sat on behind running siblings — the caller sees the
-table and decides (sit the siblings out with `waitMode: "hold"`, `kill` the
-rest, redispatch a fixed lane).
+a crashed or error-settled lane is never sat on behind running siblings — the
+caller sees the table (and a `hold` hint) and decides (sit the siblings out
+with `waitMode: "hold"`, `kill` the rest, redispatch a fixed lane).
 A timeout is **not** an error: lanes still
 running show as `running`, and the caller waits again (or proceeds to
 `kill`/`collect`, which refuse running lanes as usual). This replaces
@@ -223,7 +227,7 @@ concatenated) to `<wave>-<name>.md`. Entries carry
 `{ name, artifact, suspect, suspectCause, stopReason }`; `suspect: true` when
 the lane failed, the message is empty, or the stop reason was not clean —
 `suspectCause` names the first applicable of `failed:<cause>`
-(killed/deadline/crashed), `empty`, `stop:<stopReason>`. The cause string is
+(killed/deadline/crashed/error), `empty`, `stop:<stopReason>`. The cause string is
 informational rendering, not a frozen vocabulary; the boolean is the stable
 flag. Treat a suspect artifact as **not done** and read the file only to judge
 it, don't paste it back into the conversation. A refused lane (still running /
@@ -290,7 +294,8 @@ Refused (a thrown error, wave retained) when:
 
 - the wave is not settled/failed yet — `wait` or `kill` first;
 - a spawned lane's events file exists without its collect artifact — an
-  unconsumed transcript; `collect` first. Keyed on events presence, so a wave
+  unconsumed transcript; `collect` first — a failed lane collects as SUSPECT
+  and books its spend like any other. Keyed on events presence, so a wave
   whose events files are already gone stays releasable (idempotent);
 - the manifest's `owner` names a **live foreign session** (same host, pid
   alive with matching start-time) — only the dispatching session, or any
@@ -309,7 +314,7 @@ is the only re-adopt record; consume waves instead (collect, then release).
 The events file `<wave>-<name>.events.jsonl` is pi's documented JSON event
 stream (pi's JSON event-stream docs are its canonical reference) and holds
 the lane's full transcript — every assistant message and tool result — until
-`release` deletes it. A failed lane (deadline, killed, crashed) therefore
+`release` deletes it. A failed lane (deadline, killed, crashed, error) therefore
 loses nothing that reached the stream: continue it — a new wave's lane with
 `resume: "<wave>/<lane>"` forks its persisted session, context intact, and
 takes a follow-up brief (resume before releasing the source wave: release

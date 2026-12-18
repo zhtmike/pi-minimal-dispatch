@@ -100,12 +100,34 @@ check(
 	hint,
 );
 
-const wHint = waitNextHint("survey");
+const wHint = waitNextHint("survey", [st({ state: "settled", stopReason: "stop" })]) ?? "";
 check(
 	"wait hint: one bracketed line chaining collect after a terminal wait",
 	wHint.startsWith("[next: lanes(wave='survey', action='collect')") &&
 		wHint.endsWith("]") && !wHint.includes("\n"),
 	wHint,
+);
+check("wait hint: nothing to chain while lanes run clean", waitNextHint("w", [st({ state: "running" }), st({ state: "settled", stopReason: "stop" })]) === undefined);
+const holdHint = waitNextHint("w", [st({ state: "running" }), st({ state: "failed", cause: "error" }), st({ state: "failed", cause: "error" }), st({ state: "failed", cause: "deadline" })]);
+check(
+	"wait hint: a failure behind running lanes chains hold, tallying causes",
+	holdHint !== undefined &&
+		holdHint.startsWith("[next: lanes(wave='w', action='wait', waitMode='hold')") &&
+		holdHint.includes("3 failed (2 error, 1 deadline)") &&
+		holdHint.endsWith("]") && !holdHint.includes("\n"),
+	holdHint,
+);
+const failHint = waitNextHint("w", [st({ state: "settled", stopReason: "stop" }), st({ state: "failed", cause: "error" })]);
+check(
+	"wait hint: a terminal wave with failures still chains collect, naming SUSPECT and both rerun paths",
+	failHint !== undefined &&
+		failHint.startsWith("[next: lanes(wave='w', action='collect')") &&
+		failHint.includes("1 failed (error)") &&
+		failHint.includes("SUSPECT") &&
+		failHint.includes("new slug") &&
+		failHint.includes("resume") &&
+		failHint.endsWith("]"),
+	failHint,
 );
 
 const cHint = collectNextHint("survey");
@@ -237,7 +259,8 @@ check(
 	"suspect: failed beats empty and stop (first applicable), cause carries the lane's failure cause",
 	suspectOf(st({ state: "failed", cause: "deadline" }), "partial text").suspect === true &&
 		suspectOf(st({ state: "failed", cause: "killed" }), "partial text").cause === "failed:killed" &&
-		suspectOf(st({ state: "failed", cause: "crashed" }), "").cause === "failed:crashed",
+		suspectOf(st({ state: "failed", cause: "crashed" }), "").cause === "failed:crashed" &&
+		suspectOf(st({ state: "failed", cause: "error" }), "").cause === "failed:error",
 );
 check(
 	"suspect: empty final text when not failed",
