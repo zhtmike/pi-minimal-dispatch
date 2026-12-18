@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.3 — 2026-12-18
+
+Two of the four action-bound `lanes` parameters account for every recorded
+parameter refusal — 58 across some 3,150 `lanes` calls: `lane` 30 times,
+`inlineMaxBytes` 28 — while `waitMode` and `waitSec` never did: their names carry their action, and
+the other two carried it neither in their names nor in their descriptions
+("Target only these lanes" reads as a wait scope; nothing on `inlineMaxBytes`
+said collect). Seventeen of the nineteen audited `lane` slips restated the
+whole wave — the list copy-forwarded from `dispatch` — so this was not a
+request for scoped waiting. Every refusal named its fix and the caller
+re-issued in one turn, at the price of a wasted model turn. Now one table in
+`src/lane.ts`, `PARAM_ACTIONS`, is the single source for the validator (which
+loops over it with the same messages) and for both parameter descriptions,
+which name their actions from it: `Target only these lanes (kill, collect)`
+and `inline … (collect only; …)`. A `wait` carrying `lane` is still refused —
+two of some eleven hundred recorded waits asked for a lane-scoped wait.
+
 ## 0.9.2 — 2026-12-18
 
 A lane that died of a provider error read as a clean finish. pi settles the

@@ -84,6 +84,7 @@ import {
 	lanesCompletions,
 	missingBriefs,
 	missingBriefsError,
+	PARAM_ACTIONS,
 	parseLanesArgs,
 	resolveExecutable,
 	resolveLaneFilter,
@@ -338,7 +339,7 @@ const lanesTool = defineTool({
 		lane: Type.Optional(
 			Type.Array(Type.String(), {
 				minItems: 1,
-				description: "Target only these lanes",
+				description: `Target only these lanes (${PARAM_ACTIONS.lane.join(", ")})`,
 			}),
 		),
 		waitMode: Type.Optional(
@@ -348,7 +349,7 @@ const lanesTool = defineTool({
 		inlineMaxBytes: Type.Optional(
 			Type.Integer({
 				minimum: 0,
-				description: "inline each non-suspect artifact's content when it fits in N bytes (default 0 — never inline)",
+				description: `inline each non-suspect artifact's content when it fits in N bytes (${PARAM_ACTIONS.inlineMaxBytes.join(", ")} only; default 0 — never inline)`,
 			}),
 		),
 		workDir: Type.Optional(Type.String({ description: "Directory holding the manifest (config default: .pi/work)" })),
