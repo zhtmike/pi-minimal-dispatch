@@ -173,11 +173,17 @@ check(
 	both[both.indexOf("--model") + 1] === "m1:low" && both[both.indexOf("--thinking") + 1] === "high",
 	JSON.stringify(both),
 );
-const forked = buildLaneArgs({ name: "x", briefPath: "b.md" }, cfg, 900, 5, SD, "/src/2026-12-03T09-07-10-760Z_x.jsonl");
+const forked = buildLaneArgs({ name: "x", briefPath: "b.md" }, cfg, 900, 5, SD, { path: "/src/2026-12-03T09-07-10-760Z_x.jsonl" });
 check(
-	"argv: a continued lane forks its source right after the session flags, before -ns",
-	forked.slice(6, 13).join(" ") === `--session-dir ${SD} --session-id x --fork /src/2026-12-03T09-07-10-760Z_x.jsonl -ns`,
+	"argv: a continued lane forks its source right after the session flags, before -ns; a settled source adds no positional message",
+	forked.slice(6, 13).join(" ") === `--session-dir ${SD} --session-id x --fork /src/2026-12-03T09-07-10-760Z_x.jsonl -ns` && forked.at(-1) === `@${path.resolve("b.md")}`,
 	JSON.stringify(forked),
+);
+const notified = buildLaneArgs({ name: "x", briefPath: "b.md" }, cfg, 900, 5, SD, { path: "/src/2026-12-03T09-07-10-760Z_x.jsonl", notice: "\n[notice]" });
+check(
+	"argv: a failed source's notice is the lane's one positional message, after the brief",
+	notified.at(-2) === `@${path.resolve("b.md")}` && notified.at(-1) === "\n[notice]" && notified.length === forked.length + 1,
+	JSON.stringify(notified),
 );
 check(
 	"child env: carries the lane marker over the parent env",
@@ -533,6 +539,13 @@ check("briefs: an inline-brief lane needs no file", missingBriefs([{ name: "i", 
 	sessionFile("multi", process.cwd(), "2026-12-03T09-00-00-000Z");
 	sessionFile("multi", process.cwd(), "2026-12-03T09-05-00-000Z");
 	sessionFile("far", "/elsewhere");
+	// Failed sources, one per shape the notice must tell apart: dead with no tool in flight, dead with a
+	// tool in flight (bash spawns a detached child, read does not), and a tombstoned kill. Their events
+	// are written after rec(): rec stamps every lane settled unless it is "run".
+	const toolStart = (name: string, tool: string) => JSON.stringify({ type: "tool_execution_start", toolCallId: "c1", toolName: tool, args: {} });
+	const failedEvents = (name: string, tool?: string) =>
+		fs.writeFileSync(path.join(wd, `src-${name}.events.jsonl`), JSON.stringify({ type: "session", id: name }) + "\n" + (tool === undefined ? "" : toolStart(name, tool) + "\n"));
+	for (const name of ["dead", "hung", "stuck", "tokill"]) sessionFile(name, process.cwd());
 	writeManifestAtomic({
 		version: 1, wave: "src", workDir: wd, createdAt: new Date().toISOString(),
 		lanes: [
@@ -543,8 +556,16 @@ check("briefs: an inline-brief lane needs no file", missingBriefs([{ name: "i", 
 			rec("multi", {}),
 			rec("far", {}),
 			rec("unborn", { spawned: false, spawnError: "ENOENT pi" }),
+			rec("dead", {}),
+			rec("hung", {}),
+			rec("stuck", {}),
+			rec("tokill", { killedAt: new Date().toISOString() }),
 		],
 	});
+	failedEvents("dead");
+	failedEvents("hung", "bash");
+	failedEvents("stuck", "read");
+	failedEvents("tokill", "bash");
 	const R = (name: string, resume?: string): LaneParams => ({ name, briefPath: "b.md", ...(resume !== undefined ? { resume } : {}) });
 	const refusal = (resume: string): string => {
 		try {
@@ -557,8 +578,25 @@ check("briefs: an inline-brief lane needs no file", missingBriefs([{ name: "i", 
 	const src = resolveResumes([R("a", "src/ok"), R("b", "src/plain"), R("c")], wd);
 	check(
 		"resolveResumes: a continued lane maps to its source session file and the source's model pin; an unpinned source stays unpinned; fresh lanes are absent",
-		src.get("a")?.path === okFile && src.get("a")?.model === "m1" && src.get("b")?.path === plainFile && src.get("b")?.model === undefined && !src.has("c") && src.size === 2,
+		src.get("a")?.path === okFile && src.get("a")?.model === "m1" && src.get("b")?.path === plainFile && src.get("b")?.model === undefined && !src.has("c") && src.size === 2 && src.get("a")?.notice === undefined,
 		JSON.stringify([...src]),
+	);
+	const notices = resolveResumes([R("d", "src/dead"), R("h", "src/hung"), R("s", "src/stuck"), R("k", "src/tokill")], wd);
+	const noticeOf = (name: string) => notices.get(name)?.notice ?? "";
+	check(
+		"resolveResumes: a failed source's notice names its ref and cause, and claims no tool when none was in flight",
+		noticeOf("d").startsWith("\n[pi-minimal-dispatch] This message continues lane 'src/dead', whose previous run ended failed:crashed") && !noticeOf("d").includes("in flight"),
+		noticeOf("d"),
+	);
+	check(
+		"resolveResumes: a tool in flight is named; only bash warns that its command may outlive the run",
+		noticeOf("h").includes("bash step was in flight") && noticeOf("h").includes("may outlive the run") && noticeOf("s").includes("read step was in flight") && !noticeOf("s").includes("outlive"),
+		JSON.stringify([noticeOf("h"), noticeOf("s")]),
+	);
+	check(
+		"resolveResumes: a tombstoned source's notice names the kill and the bash step, and never warns the command outlived it — its dispose ran",
+		noticeOf("k").includes("failed:killed") && noticeOf("k").includes("bash step was in flight") && !noticeOf("k").includes("outlive"),
+		noticeOf("k"),
 	);
 	check(
 		"resolveResumes (1): malformed values name the expected shape",
@@ -573,7 +611,7 @@ check("briefs: an inline-brief lane needs no file", missingBriefs([{ name: "i", 
 	);
 	check(
 		"resolveResumes (3): an unknown lane lists the wave's lanes",
-		refusal("src/nolane").includes("unknown lane 'nolane' in wave 'src' — valid lanes: ok, plain, run, nosess, multi, far, unborn"),
+		refusal("src/nolane").includes("unknown lane 'nolane' in wave 'src' — valid lanes: ok, plain, run, nosess, multi, far, unborn, dead, hung, stuck, tokill"),
 		refusal("src/nolane"),
 	);
 	check(
@@ -758,7 +796,7 @@ check(
 			freshArgv[freshArgv.indexOf("--model") + 1] === "zai/glm-5.3-flash" &&
 			freshArgv[freshArgv.indexOf("--thinking") + 1] === "max",
 	);
-	const contArgv = buildLaneArgs(cont, cfg, 900, 5, SD, resumes.get("cont")!.path);
+	const contArgv = buildLaneArgs(cont, cfg, 900, 5, SD, resumes.get("cont"));
 	check("resolveLaneModels: a resumed lane still forks with no --model — pi restores the source's model", !contArgv.includes("--model") && contArgv.includes("--fork"));
 
 	const casePin = [lp("a", { model: "ZAI/Glm-5.4" })];

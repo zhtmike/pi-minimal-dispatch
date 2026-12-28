@@ -22,6 +22,24 @@ whose event loop is blocked at the leash so its dispose writes nothing before
 lane still alive past its deadline (`overdue`) that then dies abruptly.
 `overdue` on a live lane stays observation-based.
 
+A lane resumed from a failure knew nothing about the failure. The forked
+context ends in whatever the death left — a `bash` call with no result
+after a `kill -9`, a `Command aborted` result after the leash — and pi-ai
+repairs that shape for the provider (a synthetic result, dropped `aborted`
+turns), so lanes answered their follow-up correctly on every exit path of
+the proving run; but none was told its run had died, and the dispatcher had
+to restate the interruption in every follow-up brief. `resume` now resolves
+the source's failure once and the lane's argv carries one positional message
+after the brief — the notice: which lane it continues, that the run ended
+`failed:<cause>`, and which tool was in flight when it died. Only a
+`crashed` source's `bash` step is warned that its command may outlive the
+run — the leash's and kill's dispose killed it — because pi spawns a detached
+child for bash alone. pi composes `@file` text and the positional message
+into the same first user message, so the lane reads the brief and then the
+notice; a settled source adds nothing. The `resume` description now reads as
+the normal resume it is — settled or failed, context intact, a
+non-destructive fork — and the `dispatch` workflow skeleton names it.
+
 ## 0.9.3 — 2026-12-18
 
 Two of the four action-bound `lanes` parameters account for every recorded

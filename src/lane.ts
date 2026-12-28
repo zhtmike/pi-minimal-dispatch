@@ -7,7 +7,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { DispatchConfig } from "./config.ts";
-import { type LaneRecord, type Manifest, deriveLane, findSessionFiles, readManifest, sessionDirFor, splitModelPin, terminalState, type WaitMode, type WaveScan } from "./derive.ts";
+import { type LaneFailureCause, type LaneRecord, type Manifest, deriveLane, findSessionFiles, orphanedCommand, readManifest, sessionDirFor, splitModelPin, terminalState, type WaitMode, type WaveScan } from "./derive.ts";
 
 export const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
@@ -250,8 +250,8 @@ function resolveScopedPin(pin: string, scoped: readonly ScopedModel[]): { model:
 	return Array.isArray(base) ? { candidates: base } : { model: base, thinking: split.thinking };
 }
 
-/** A continued lane's fork source: the source session file, plus the source lane's `model` pin for the default-model cap. */
-export type ResumeSource = { path: string; model?: string };
+/** A continued lane's fork source: the source session file, the source lane's `model` pin for the default-model cap, and — for a failed source — the notice that follows the brief (resumeNotice). */
+export type ResumeSource = { path: string; model?: string; notice?: string };
 
 /** First-line session header bound — the header is one small JSON line; entries after it never need reading. */
 const SESSION_HEADER_BYTES = 64 * 1024;
@@ -337,10 +337,26 @@ export function resolveResumes(lanes: LaneParams[], workDir: string): Map<string
 			refuse(`that session was recorded in ${path.resolve(cwd)} — run from there`);
 			continue;
 		}
-		out.set(lane.name, { path: file, model: source.model });
+		out.set(lane.name, {
+			path: file,
+			model: source.model,
+			...(status.state === "failed" && status.cause !== undefined ? { notice: resumeNotice(resume, status.cause, status.inflightTool) } : {}),
+		});
 	}
 	if (problems.length > 0) throw new Error(problems.join("\n"));
 	return out;
+}
+
+/**
+ * The one positional message a lane resumed from a failed source receives after
+ * its brief: pi composes `@file` text and the positional message into the first
+ * user message, so the lane reads what ended its previous run before the follow-up.
+ */
+export function resumeNotice(ref: string, cause: LaneFailureCause, inflightTool?: string): string {
+	const head = `\n[pi-minimal-dispatch] This message continues lane '${ref}', whose previous run ended failed:${cause} without completing its task.`;
+	if (orphanedCommand({ cause, inflightTool })) return `${head} Its bash step was in flight when the run died: the result is missing and the command may outlive the run — check both before building on it.`;
+	if (inflightTool !== undefined) return `${head} Its ${inflightTool} step was in flight when the run died and its result is missing — check its effect before building on it.`;
+	return `${head} Its last step may be incomplete — check its effect before building on it.`;
 }
 
 /**
@@ -408,7 +424,7 @@ export function resolveLaneModels(lanes: LaneParams[], cfg: Pick<DispatchConfig,
 
 /**
  * Build the lane argv: `timeout -k <graceSec> <deadlineSec> pi --mode json
- * --session-dir <dir> --session-id <name> [--fork <source>] -ns [flags] @<brief>`.
+ * --session-dir <dir> --session-id <name> [--fork <source>] -ns [flags] @<brief> [<notice>]`.
  * The json/session/-ns core is the fixed lane protocol (lanes never load skills;
  * every lane persists its session under its slug, so a later wave can continue it
  * with `--fork`); everything variable is a parameter or config knob. `-k`
@@ -416,7 +432,7 @@ export function resolveLaneModels(lanes: LaneParams[], cfg: Pick<DispatchConfig,
  * the leash. Omitted `tools` defaults to a read-only allowlist — a lane must
  * be granted `bash`/`edit`/`write` explicitly.
  */
-export function buildLaneArgs(lane: LaneParams, cfg: Pick<DispatchConfig, "piBin">, deadlineSec: number, killGraceSec: number, sessionDir: string, forkFrom?: string): string[] {
+export function buildLaneArgs(lane: LaneParams, cfg: Pick<DispatchConfig, "piBin">, deadlineSec: number, killGraceSec: number, sessionDir: string, resume?: ResumeSource): string[] {
 	return [
 		"-k",
 		String(killGraceSec),
@@ -428,7 +444,7 @@ export function buildLaneArgs(lane: LaneParams, cfg: Pick<DispatchConfig, "piBin
 		sessionDir,
 		"--session-id",
 		lane.name,
-		...(forkFrom !== undefined ? ["--fork", forkFrom] : []),
+		...(resume !== undefined ? ["--fork", resume.path] : []),
 		"-ns",
 		...(lane.noExtensions ? ["-ne"] : []),
 		"--tools",
@@ -438,6 +454,7 @@ export function buildLaneArgs(lane: LaneParams, cfg: Pick<DispatchConfig, "piBin
 		...(lane.model ? ["--model", lane.model] : []),
 		...(lane.thinking ? ["--thinking", lane.thinking] : []),
 		`@${path.resolve(lane.briefPath!)}`, // materialized before argv: caller file or the inline write
+		...(resume?.notice !== undefined ? [resume.notice] : []), // the lane's one positional message — pi appends it to the @file text
 	];
 }
 
