@@ -147,7 +147,7 @@ chains `waitMode: "hold"` instead; a clean run still in progress chains nothing.
 |---|---|---|
 | `name` | string | lane slug |
 | `state` | string | `starting` \| `running` \| `settled` \| `failed` |
-| `cause` | string? | for `failed`: `spawn` · `killed` · `deadline` · `crashed` (a death after the deadline is `deadline` even when the process crashed) · `error` (settled on an error — pi's auto-retries exhausted — with the transcript's message as `errTail`) |
+| `cause` | string? | for `failed`: `spawn` · `killed` (tombstoned) · `deadline` (the session file's last write is at or after the deadline — pi's leash dispose aborts the turn into the session file, its event stream already unsubscribed — so the cause is the same whenever observed; a lane still alive past its deadline that then dies abruptly reads `deadline` too) · `crashed` (died earlier, `.err` tail attached; a lane whose event loop is blocked at the leash so its dispose writes nothing before `-k` escalates reads `crashed` too) · `error` (settled on an error — pi's auto-retries exhausted — with the transcript's message as `errTail`) |
 | `overdue` | boolean? | alive past its deadline (leash misfire) — informational |
 | `turns` | number | turn count so far — a continued lane counts its own process, never the forked history |
 | `usage` | object | run totals summed over this process's assistant messages: `{input, output, cacheRead, cacheWrite, cost}` — a continued lane's forked history is context, not usage |

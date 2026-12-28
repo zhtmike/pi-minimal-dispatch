@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.10.0 — 2026-12-28
+
+A dead lane's cause flipped with the clock that read it. `crashed` versus
+`deadline` was decided at observation time — `now` past `startedAt +
+deadlineSec` meant `deadline` — so a lane OOM-killed a hundred seconds into a
+fifteen-minute leash read `failed (crashed)` for the next fourteen minutes and
+`failed (deadline)` forever after, on every later `status`, `/lanes` and
+`resume`: the one case the distinction exists for. Observed on a four-lane
+proving run: `kill -9` on a lane's pi process at t≈100 s (the OOM killer's
+signal) derived `crashed` at the time and would have relabelled on every read
+past t=900. Now the session file's last write dates the death: pi's leash
+dispose aborts the turn into the session — the `Command aborted` tool result
+and `stop:aborted` message, written at or after the deadline (the event
+stream is unsubscribed first, so the events file stops at the pre-signal
+event) — and a killed lane writes nothing after it died, so the cause is
+`deadline` iff the session file's mtime is at or after the deadline, else
+`crashed` — the same on every read. One documented edge: a lane
+whose event loop is blocked at the leash so its dispose writes nothing before
+`-k` escalates reads `crashed`, and the opposite corner reads `deadline`: a
+lane still alive past its deadline (`overdue`) that then dies abruptly.
+`overdue` on a live lane stays observation-based.
+
 ## 0.9.3 — 2026-12-18
 
 Two of the four action-bound `lanes` parameters account for every recorded
