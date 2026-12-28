@@ -72,6 +72,7 @@ import {
 } from "./format.ts";
 import {
 	type LaneParams,
+	type ResumeSource,
 	assertActionParams,
 	assertBriefTools,
 	assertBriefXor,
@@ -111,7 +112,7 @@ let readSettings!: () => { defaultProvider?: string; defaultModel?: string };
 let appendUsage!: (record: LaneUsageRecord) => void;
 
 /** Spawn one lane detached; a failure at any step becomes the record's spawnError, never a throw. */
-function spawnLane(workDir: string, wave: string, lane: LaneParams, cfg: DispatchConfig, timeoutBin: string, sessionDir: string, forkFrom?: string): LaneRecord {
+function spawnLane(workDir: string, wave: string, lane: LaneParams, cfg: DispatchConfig, timeoutBin: string, sessionDir: string, resume?: ResumeSource): LaneRecord {
 	const briefPath = path.resolve(lane.briefPath!); // materialized before spawn: caller file or the inline write
 	const record: LaneRecord = {
 		name: lane.name,
@@ -135,7 +136,7 @@ function spawnLane(workDir: string, wave: string, lane: LaneParams, cfg: Dispatc
 		errFd = fs.openSync(record.errPath, "w");
 		const args = [
 			timeoutBin,
-			...buildLaneArgs(lane, cfg, record.deadlineSec, Math.ceil(cfg.killGraceMs / 1000), sessionDir, forkFrom),
+			...buildLaneArgs(lane, cfg, record.deadlineSec, Math.ceil(cfg.killGraceMs / 1000), sessionDir, resume),
 		];
 		const child = spawn(args[0], args.slice(1), {
 			detached: true, // own process group; survives this process's exit
@@ -180,7 +181,7 @@ const dispatchTool = defineTool({
 		"A lane's brief is its entire prompt — inline (`brief`) or a file (`briefPath`); write briefs first; state in the brief that the lane's final message is its deliverable; " +
 		"a lane sees nothing else: no skills, no session context, read-only tools unless granted more, never the dispatch tool. " +
 		"The workDir is shared across sessions — park briefs under a subdirectory unique to this session. " +
-		"Then wait, collect artifacts when terminal, release the wave when done.",
+		"Then wait, collect artifacts when terminal, release the wave when done — continue a lane with resume.",
 	parameters: Type.Object({
 		wave: Type.String({ description: "Wave slug" }),
 		lanes: Type.Array(
@@ -194,7 +195,7 @@ const dispatchTool = defineTool({
 				tools: Type.Optional(Type.String({ description: "Tool allowlist, comma-separated; default 'read,grep,find,ls' (read-only). Role shapes: research+web 'read,grep,find,ls,codemode' with mcp:true; verification 'read,grep,find,ls,bash' (runs tests, edits nothing); implementation 'read,grep,find,ls,bash,edit,write' (+ codemode, mcp:true when it needs online resources). Grant bash/edit/write only with cause" })),
 				noExtensions: Type.Optional(Type.Boolean({ description: "Drop all extensions incl. MCP (passes -ne)" })),
 				mcp: Type.Optional(Type.Boolean({ description: "true: connect MCP servers — the lane's tools must then name a route to them ('codemode' or 'tool_search'; an 'mcp__server__*' entry alone reaches only direct-exposure servers — pair it with codemode); default false — no MCP servers connect" })),
-				resume: Type.Optional(Type.String({ description: "'<wave>/<lane>' — continue that lane's persisted session (its context); the brief is the follow-up prompt" })),
+				resume: Type.Optional(Type.String({ description: "'<wave>/<lane>' — resume a settled or failed lane with its context intact (a non-destructive fork); the brief is the follow-up instruction" })),
 			}),
 			{ minItems: 1 },
 		),
@@ -282,7 +283,7 @@ const dispatchTool = defineTool({
 			lanes: [],
 		};
 		for (const lane of params.lanes) {
-			manifest.lanes.push(spawnLane(workDir, params.wave, lane, cfg, timeoutBin, sessionDir, resumes.get(lane.name)?.path));
+			manifest.lanes.push(spawnLane(workDir, params.wave, lane, cfg, timeoutBin, sessionDir, resumes.get(lane.name)));
 		}
 
 		try {

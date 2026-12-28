@@ -3,7 +3,7 @@
  * shared by the dispatch result, the `lanes` tool, the `/lanes` command, and the statusbar.
  */
 
-import { type LaneRecord, type LaneStatus, type TraceSummary, type WaveScan, terminalState } from "./derive.ts";
+import { type LaneRecord, type LaneStatus, type TraceSummary, type WaveScan, orphanedCommand, terminalState } from "./derive.ts";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -32,6 +32,17 @@ export type CollectEntry = {
 	/** Artifact content exactly as written to disk; present only for collected lanes. */
 	content?: string;
 };
+
+/** Rendered in place of an `err:` tail for a crashed lane whose process wrote nothing to stderr. */
+const NO_STDERR = "no stderr — the process wrote nothing before it died (SIGKILL, the OOM killer's signal, leaves none)";
+
+/** The hint's and the inspector's sentence for a lane that left its bash command running (orphanedCommand). */
+export const ORPHANED_COMMAND = "bash in flight at death — its command may still be running untracked; check by hand";
+
+/** The `err:` line's text for a lane: its `.err` tail, or the no-stderr statement for a crashed lane that wrote nothing. */
+function errLine(s: LaneStatus): string | undefined {
+	return s.errTail ?? (s.cause === "crashed" ? NO_STDERR : undefined);
+}
 
 /**
  * A suspect lane never inlines: its artifact is not done, and inlining would
@@ -108,7 +119,8 @@ export function formatLaneLine(s: LaneStatus): string {
 	bits.push(`tok ${s.usage.input}in/${s.usage.output}out, $${s.usage.cost.total.toFixed(4)}`);
 	if (s.stopReason !== undefined) bits.push(`stop:${s.stopReason}`);
 	if (s.lastEventAgeSec !== null) bits.push(`last ${s.lastEventAgeSec}s ago`);
-	return `  ${bits.join(" · ")}` + (s.errTail ? `\n    err: ${s.errTail.replace(/\n/g, "\n    ")}` : "");
+	const err = errLine(s);
+	return `  ${bits.join(" · ")}` + (err !== undefined ? `\n    err: ${err.replace(/\n/g, "\n    ")}` : "");
 }
 
 /** Full status table for one wave. */
@@ -128,22 +140,26 @@ export function dispatchNextHint(wave: string): string {
  * One bracketed line chaining the next action after a status/wait result:
  * `hold` when a failure surfaced behind lanes still running, `collect` once
  * nothing is left to wait for — failed lanes tallied by cause, with their rerun
- * paths. Undefined while lanes run clean: nothing to chain yet.
+ * paths — and, in either, a lane that died with `bash` in flight named as a
+ * possibly orphaned command. Undefined while lanes run clean: nothing to chain yet.
  */
-export function waitNextHint(wave: string, statuses: readonly Pick<LaneStatus, "state" | "cause">[]): string | undefined {
+export function waitNextHint(wave: string, statuses: readonly Pick<LaneStatus, "name" | "state" | "cause" | "inflightTool">[]): string | undefined {
 	const failed = statuses.filter((s) => s.state === "failed");
 	const terminal = statuses.every(terminalState);
 	if (failed.length === 0 && !terminal) return undefined;
 	const tally = failed.length === 0 ? "" : `${failed.length} failed (${countCauses(failed)})`;
+	const orphans = statuses.filter(orphanedCommand).map((s) => `${s.name} crashed with ${ORPHANED_COMMAND}`);
 	if (!terminal) {
-		return `[next: lanes(wave='${wave}', action='wait', waitMode='hold') — ${tally} while lanes still run; hold sits out known failures until the rest are terminal]`;
+		const orphan = orphans.length === 0 ? "" : `; ${orphans.join("; ")}`;
+		return `[next: lanes(wave='${wave}', action='wait', waitMode='hold') — ${tally} while lanes still run${orphan}; hold sits out known failures until the rest are terminal]`;
 	}
 	if (failed.length === 0) {
 		return `[next: lanes(wave='${wave}', action='collect') — writes each lane's final message to an artifact; release the wave when done]`;
 	}
+	const orphan = orphans.length === 0 ? "" : `; ${orphans.join("; ")}`;
 	return (
 		`[next: lanes(wave='${wave}', action='collect') — writes each lane's final message to an artifact; ${tally}: their artifacts collect SUSPECT — ` +
-		"re-run them under a new slug, or continue one that had made progress with resume; release the wave when done]"
+		`re-run them under a new slug, or continue one that had made progress with resume${orphan}; release the wave when done]`
 	);
 }
 
@@ -332,7 +348,9 @@ export function formatLaneInspector(l: InspectorInput, renderPath: PathRenderer)
 
 	const out = [...head];
 	if (l.parentSession !== undefined) out.push(`  resumes: ${renderPath(l.parentSession)}`);
-	if (s.errTail !== undefined) out.push(`  err: ${s.errTail.replace(/\n/g, "\n    ")}`);
+	if (orphanedCommand(s)) out.push(`  warning: ${ORPHANED_COMMAND}`);
+	const err = errLine(s);
+	if (err !== undefined) out.push(`  err: ${err.replace(/\n/g, "\n    ")}`);
 	if (l.trace.tools.length > 0) {
 		out.push("  trace:");
 		for (const t of l.trace.tools) {

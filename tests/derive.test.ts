@@ -178,10 +178,49 @@ check(
 	s.state === "failed" && s.cause === "crashed" && s.errTail === "boom\nboom2",
 	JSON.stringify(s),
 );
+const sessionNotice = "Warning: No project session found with id 'lane'; creating a new session with that id.\n";
+fs.writeFileSync(errPath, sessionNotice);
+s = deriveLane(lane({ pid: deadPid }), Date.now());
+check("crashed: pi's session-creation notice alone is no err tail", s.errTail === undefined, JSON.stringify(s));
+fs.writeFileSync(errPath, sessionNotice + "boom\n");
+s = deriveLane(lane({ pid: deadPid }), Date.now());
+check("crashed: the notice is dropped from a real tail", s.errTail === "boom", JSON.stringify(s));
 
-writeEvents([session]);
-s = deriveLane(lane({ pid: deadPid, startedAt: new Date(Date.now() - 20000).toISOString(), deadlineSec: 5 }), Date.now());
-check("deadline: dead + past deadline, no tombstone", s.state === "failed" && s.cause === "deadline");
+// The session file's last write dates the death — pi's leash dispose aborts into the session only —
+// and the observation clock must not relabel it. Events are always named `<wave>-<name>.events.jsonl`.
+const waveEvents = path.join(tmp, "w-lane.events.jsonl");
+const sessionFile = path.join(tmp, "w-sessions", "2026-12-28T00-00-00-000Z_lane.jsonl");
+fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+const diedAt = (deadlineSec: number, sessionWriteAgoMs: number | null, eventsWriteAgoMs = 59_000) => {
+	writeEvents([session, turn, toolStart("c1", "bash")]);
+	fs.renameSync(eventsPath, waveEvents);
+	eventsPath = waveEvents;
+	const eventsWrite = new Date(Date.now() - eventsWriteAgoMs);
+	fs.utimesSync(eventsPath, eventsWrite, eventsWrite);
+	if (sessionWriteAgoMs === null) fs.rmSync(sessionFile, { force: true });
+	else {
+		fs.writeFileSync(sessionFile, session + "\n");
+		const sessionWrite = new Date(Date.now() - sessionWriteAgoMs);
+		fs.utimesSync(sessionFile, sessionWrite, sessionWrite);
+	}
+	return deriveLane(lane({ pid: deadPid, startedAt: new Date(Date.now() - 60_000).toISOString(), deadlineSec }), Date.now());
+};
+s = diedAt(5, 59_000);
+check(
+	"crashed: a lane killed before its deadline stays crashed when observed long after it",
+	s.state === "failed" && s.cause === "crashed" && s.inflightTool === "bash",
+	JSON.stringify(s),
+);
+s = diedAt(5, 10_000);
+check(
+	"deadline: the leash's abort lands in the session file at or after the deadline, while the events stream stopped before it",
+	s.state === "failed" && s.cause === "deadline",
+	JSON.stringify(s),
+);
+s = diedAt(5, 59_000, 10_000);
+check("crashed: an events write after the deadline makes no leash kill — only the session's last write dates the death", s.state === "failed" && s.cause === "crashed", JSON.stringify(s));
+s = diedAt(5, null);
+check("crashed: a dead lane with no session file — killed before the first write", s.state === "failed" && s.cause === "crashed", JSON.stringify(s));
 
 s = deriveLane(
 	lane({ pid: deadPid, startedAt: new Date(Date.now() - 20000).toISOString(), deadlineSec: 5, killedAt: new Date().toISOString() }),

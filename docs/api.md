@@ -12,7 +12,7 @@ schema prose.
 ## `dispatch`
 
 Spawns a wave and returns in under a second. Lanes run
-`<timeoutBin> -k <graceSec> <deadlineSec> <piBin> --mode json --session-dir <workDir>/<wave>-sessions --session-id <name> [--fork <source>] -ns [flags] @<brief>`
+`<timeoutBin> -k <graceSec> <deadlineSec> <piBin> --mode json --session-dir <workDir>/<wave>-sessions --session-id <name> [--fork <source>] -ns [flags] @<brief> [<notice>]`
 detached — the `--mode json --session-dir … --session-id … -ns` core is the
 fixed lane protocol (fresh process, JSON event stream, every lane's session
 persisted under its slug, skills never loaded); `-k`
@@ -34,7 +34,7 @@ directory is created at dispatch and deleted by `release`.
 | `lanes[].tools` | string? | `read,grep,find,ls` | Tool allowlist for `--tools` — plain names or `*` patterns; no `+name`/`-name` modifiers, no shell quoting, not empty. Role shapes: research+web `read,grep,find,ls,codemode` (`mcp:true`); verification `read,grep,find,ls,bash` (runs tests, edits nothing); implementation `read,grep,find,ls,bash,edit,write` (`+ codemode`, `mcp:true` when it needs online resources). bash can still invoke git — and can write anywhere the dispatcher can: don't grant it to read-only lanes in a shared checkout; give write-capable lanes a scratch dir outside the repo. With MCP enabled, reach requires `codemode` or `tool_search` here — see [MCP and web reach](#mcp-and-web-reach) |
 | `lanes[].noExtensions` | boolean? | false | Drop all extensions incl. MCP (passes `-ne`) |
 | `lanes[].mcp` | boolean? | `false` (offline) | Set `true` to connect MCP servers (`false` passes `--no-mcp` — no MCP servers connect). With MCP enabled, `tools` must name `codemode` or `tool_search` or the call is rejected — servers connecting alone never declares MCP tools to the lane |
-| `lanes[].resume` | string? | — | `"<wave>/<lane>"` — continue that terminal lane's persisted session: this lane forks it (`--fork`), so the source lane's record, events and session stay untouched, and its brief is the follow-up prompt — the first user message after the forked history. `tools` is whatever the call passes (pi restores transcript tool state only for default-tool sessions, so an explicit allowlist is authoritative); `model` omitted → pi restores the source session's model, whatever `defaultLaneModel` is (a restore failure lands in the lane's `.err`), and the scoped-model check is exempt — a pinned `model` is checked like any pin. Refused before the slug is claimed, nothing spawned: malformed value · unknown wave · unknown lane · a source still `running`/`starting` (wait or kill first — a follow-up to a live lane is steering) · no session file (never spawned, killed before the first write, or deleted by hand) · several matching files · a session recorded in another cwd (run from there) |
+| `lanes[].resume` | string? | — | `"<wave>/<lane>"` — continue that terminal lane's persisted session: this lane forks it (`--fork`), so the source lane's record, events and session stay untouched, and its brief is the follow-up prompt — the first user message after the forked history. A failed source's lane also receives the notice (`[<notice>]`), pi composing `@file` text and the positional message into that same user message: the source ref, its failure cause, and the tool that was in flight when it died — and, only for a `crashed` source with `bash` in flight, that its command may outlive the run. A settled source adds none. `tools` is whatever the call passes (pi restores transcript tool state only for default-tool sessions, so an explicit allowlist is authoritative); `model` omitted → pi restores the source session's model, whatever `defaultLaneModel` is (a restore failure lands in the lane's `.err`), and the scoped-model check is exempt — a pinned `model` is checked like any pin. Refused before the slug is claimed, nothing spawned: malformed value · unknown wave · unknown lane · a source still `running`/`starting` (wait or kill first — a follow-up to a live lane is steering) · no session file (never spawned, killed before the first write, or deleted by hand) · several matching files · a session recorded in another cwd (run from there) |
 | `workDir` | string? | `workDir` config (`.pi/work`) | Directory for the wave's files — briefs, events, sessions, artifacts, manifest |
 
 **Result:** text summary plus `structuredContent` — `{ wave, manifestPath, lanes[] }`
@@ -141,13 +141,17 @@ auto-retries, a dropped connection) is `failed`/`error`, so it wakes `wait` and
 badges the statusbar like any failure. A result with every lane terminal ends
 with the same `[next: …]` hint `wait` emits: `collect`, failed lanes tallied by
 cause with their rerun paths; a failure surfaced behind lanes still running
-chains `waitMode: "hold"` instead; a clean run still in progress chains nothing.
+chains `waitMode: "hold"` instead; a clean run still in progress chains nothing. In either hint, a
+lane that died `crashed` with `bash` in flight is named — `<name> crashed with bash in flight at
+death — its command may still be running untracked; check by hand` — because pi runs bash commands
+detached, in their own session, and only pi's own SIGTERM dispose kills them (*Recovering partial
+work*).
 
 | Field | Type | Meaning |
 |---|---|---|
 | `name` | string | lane slug |
 | `state` | string | `starting` \| `running` \| `settled` \| `failed` |
-| `cause` | string? | for `failed`: `spawn` · `killed` · `deadline` · `crashed` (a death after the deadline is `deadline` even when the process crashed) · `error` (settled on an error — pi's auto-retries exhausted — with the transcript's message as `errTail`) |
+| `cause` | string? | for `failed`: `spawn` · `killed` (tombstoned) · `deadline` (the session file's last write is at or after the deadline — pi's leash dispose aborts the turn into the session file, its event stream already unsubscribed — so the cause is the same whenever observed; a lane still alive past its deadline that then dies abruptly reads `deadline` too) · `crashed` (died earlier, `.err` tail attached; a lane whose event loop is blocked at the leash so its dispose writes nothing before `-k` escalates reads `crashed` too) · `error` (settled on an error — pi's auto-retries exhausted — with the transcript's message as `errTail`) |
 | `overdue` | boolean? | alive past its deadline (leash misfire) — informational |
 | `turns` | number | turn count so far — a continued lane counts its own process, never the forked history |
 | `usage` | object | run totals summed over this process's assistant messages: `{input, output, cacheRead, cacheWrite, cost}` — a continued lane's forked history is context, not usage |
@@ -157,7 +161,7 @@ chains `waitMode: "hold"` instead; a clean run still in progress chains nothing.
 | `lastEventAgeSec` | number? | seconds since the events file last grew — the stuck-lane signal |
 | `inflightTool` | string? | the lane's current tool — the latest `tool_execution_start` with no matching `_end` (`_start` carries no timestamp, so no tool age is derivable) |
 | `spawnError` | string? | why a `spawn`-failed lane never started |
-| `errTail` | string? | last ≤5 `.err` lines for `crashed` lanes, each width-capped — a fresh lane's `.err` opens with pi's one-line session-creation notice (`Warning: No project session found with id …; creating a new session with that id.`), which is not a fault; the transcript's own error message, width-capped the same way, for `error` lanes; a corrupt transcript names its parse error here and the lane derives `failed`/`crashed` (fail-soft per lane: kill, collect, and release stay available for the wave) |
+| `errTail` | string? | last ≤5 `.err` lines for `crashed` lanes, each width-capped, with pi's one-line session-creation notice (`Warning: No project session found with id …; creating a new session with that id.`) dropped — a SIGKILLed fresh lane's `.err` holds nothing else, and a forked lane never emits it; a crashed lane with nothing left renders `no stderr — the process wrote nothing before it died (SIGKILL, the OOM killer's signal, leaves none)` in the status line and the inspector; the transcript's own error message, width-capped the same way, for `error` lanes; a corrupt transcript names its parse error here and the lane derives `failed`/`crashed` (fail-soft per lane: kill, collect, and release stay available for the wave) |
 
 ### `wait`
 
@@ -322,7 +326,15 @@ deletes the session dir; dispatch from the lane's original cwd: the forked
 context holds paths relative to it) — or salvage it by dispatching a cheap
 reader lane whose brief points at the events file, or grep it by hand.
 `collect`'s artifact is the **last** assistant message only — for a failed
-lane it is a fragment, not the findings; treat it as suspect.
+lane it is a fragment, not the findings; treat it as suspect. A lane resumed
+from a failed source is told what ended its run — the notice (`resume`).
+
+A lane that died abruptly (`crashed`) with a `bash` command in flight leaves
+that command running: pi spawns it detached, in its own session and process
+group, and only pi's own SIGTERM dispose kills it — neither the leash's
+signal nor `kill` reaches it. The `[next: …]` hint and `/lanes <wave> <lane>`
+name such a lane; find it by hand (`ps`) and kill it yourself. `deadline` and
+`killed` lanes do not: their dispose ran.
 
 A slow lane is diagnosed from its tail, not its head:
 `bash tail -c 2000 <workDir>/<wave>-<name>.events.jsonl` —

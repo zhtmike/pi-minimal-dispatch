@@ -78,6 +78,14 @@ export type LaneStatus = {
 	errTail?: string;
 };
 
+/**
+ * Whether a failed lane left its `bash` command running: pi spawns bash commands detached, in their
+ * own session, and only its own SIGTERM dispose kills them — a `crashed` death never ran that dispose.
+ */
+export function orphanedCommand(s: Pick<LaneStatus, "cause" | "inflightTool">): boolean {
+	return s.cause === "crashed" && s.inflightTool === "bash";
+}
+
 // --- manifest --------------------------------------------------------------
 
 /** Path of a wave's manifest inside its workDir. */
@@ -384,6 +392,8 @@ function emptyUsage(): Usage {
 const ERR_TAIL_BYTES = 8192;
 const ERR_TAIL_LINES = 5;
 const ERR_LINE_MAX_CHARS = 300;
+// pi's first stderr line for every fresh lane — a session-creation notice, not a fault.
+const SESSION_NOTICE = /^Warning: No project session found with id '.*'; creating a new session with that id\.$/;
 
 /** One err line, width-capped — `.err` tails and transcript error messages share the cap. */
 function capErrLine(l: string): string {
@@ -413,7 +423,7 @@ function errTailFor(lane: LaneRecord): string | undefined {
 		const nl = body.indexOf("\n");
 		body = nl === -1 ? "" : body.slice(nl + 1); // the head line is partial — drop it
 	}
-	const lines = body.trim().split("\n").filter((l) => l !== "");
+	const lines = body.trim().split("\n").filter((l) => l !== "" && !SESSION_NOTICE.test(l));
 	if (lines.length === 0) return undefined;
 	return lines
 		.slice(-ERR_TAIL_LINES)
@@ -645,6 +655,23 @@ function statMtimeMs(p: string): number | null {
 }
 
 /**
+ * The lane's session file's last write, or null when there is none — the death date for a dead
+ * lane. The events path is always `<workDir>/<wave>-<name>.events.jsonl` (spawnLane), so it names
+ * the wave whose session dir holds the file.
+ */
+function sessionWriteMs(lane: LaneRecord): number | null {
+	const base = path.basename(lane.eventsPath);
+	const suffix = `-${lane.name}.events.jsonl`;
+	if (!base.endsWith(suffix)) return null;
+	let latest: number | null = null;
+	for (const file of findSessionFiles(path.dirname(lane.eventsPath), base.slice(0, -suffix.length), lane.name)) {
+		const m = statMtimeMs(file);
+		if (m !== null && (latest === null || m > latest)) latest = m;
+	}
+	return latest;
+}
+
+/**
  * Compose a lane's status from its transcript fold, liveness, and manifest
  * facts. Precedence mirrors pi: an explicit --thinking beats the model's
  * `:thinking` suffix, which splits only on the last colon and a valid level
@@ -664,7 +691,7 @@ function laneStatus(lane: LaneRecord, now: number, fold: LaneFold, mtimeMs: numb
 	if (fold.stopReason !== undefined) base.stopReason = fold.stopReason;
 	if (fold.openTools.size > 0) base.inflightTool = [...fold.openTools.values()].at(-1);
 
-	const pastDeadline = now > Date.parse(lane.startedAt) + lane.deadlineSec * 1000;
+	const deadlineMs = Date.parse(lane.startedAt) + lane.deadlineSec * 1000;
 	if (fold.settled) {
 		// pi settles after an exhausted auto-retry too: the terminal stopReason decides, not the settle.
 		if (fold.stopReason === "error") {
@@ -674,10 +701,13 @@ function laneStatus(lane: LaneRecord, now: number, fold: LaneFold, mtimeMs: numb
 	}
 	if (!alive) {
 		if (lane.killedAt) return { ...base, cause: "killed" };
-		if (pastDeadline) return { ...base, cause: "deadline" };
+		// The session file's last write dates the death, not the observation: the leash dispose aborts into the
+		// session (its event stream is unsubscribed first) at or after the deadline; a killed lane writes nothing after.
+		const lastWrite = sessionWriteMs(lane);
+		if (lastWrite !== null && lastWrite >= deadlineMs) return { ...base, cause: "deadline" };
 		return { ...base, cause: "crashed", errTail: errTailFor(lane) };
 	}
-	return { ...base, state: fold.hasSession ? "running" : "starting", overdue: pastDeadline };
+	return { ...base, state: fold.hasSession ? "running" : "starting", overdue: now > deadlineMs };
 }
 
 /**
