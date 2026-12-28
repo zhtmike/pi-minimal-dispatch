@@ -40,6 +40,24 @@ notice; a settled source adds nothing. The `resume` description now reads as
 the normal resume it is — settled or failed, context intact, a
 non-destructive fork — and the `dispatch` workflow skeleton names it.
 
+A crashed lane's `err:` line was noise, and its orphaned command was
+invisible. pi prints `Warning: No project session found with id '…';
+creating a new session with that id.` as the first stderr line of every
+fresh lane, and a SIGKILLed lane writes nothing else — so an OOM-killed lane
+showed that notice as its `err:` tail, and the reference apologised for it as
+"not a fault" instead of removing it. The notice is now dropped from tails,
+and a crashed lane with nothing left says `no stderr — the process wrote
+nothing before it died (SIGKILL, the OOM killer's signal, leaves none)`. On
+the proving run the SIGKILLed lane's `sleep 180` outlived it with ppid 1: pi
+runs bash commands detached, in their own session, and only pi's own SIGTERM
+dispose kills them, so neither the leash nor `kill` reaches one — a long job
+started by an abruptly killed lane kept running with no lane tracking it. The
+`[next: …]` hint after `status`/`wait` and `/lanes <wave> <lane>` now name
+such a lane — `crashed with bash in flight at death — its command may still
+be running untracked; check by hand` — for `bash` alone, the only tool with
+a child process, and only on `crashed`, the only death whose dispose never
+ran.
+
 ## 0.9.3 — 2026-12-18
 
 Two of the four action-bound `lanes` parameters account for every recorded

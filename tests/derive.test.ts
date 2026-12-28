@@ -178,6 +178,13 @@ check(
 	s.state === "failed" && s.cause === "crashed" && s.errTail === "boom\nboom2",
 	JSON.stringify(s),
 );
+const sessionNotice = "Warning: No project session found with id 'lane'; creating a new session with that id.\n";
+fs.writeFileSync(errPath, sessionNotice);
+s = deriveLane(lane({ pid: deadPid }), Date.now());
+check("crashed: pi's session-creation notice alone is no err tail", s.errTail === undefined, JSON.stringify(s));
+fs.writeFileSync(errPath, sessionNotice + "boom\n");
+s = deriveLane(lane({ pid: deadPid }), Date.now());
+check("crashed: the notice is dropped from a real tail", s.errTail === "boom", JSON.stringify(s));
 
 // The session file's last write dates the death — pi's leash dispose aborts into the session only —
 // and the observation clock must not relabel it. Events are always named `<wave>-<name>.events.jsonl`.

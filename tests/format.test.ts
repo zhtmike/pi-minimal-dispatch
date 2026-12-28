@@ -130,6 +130,36 @@ check(
 	failHint,
 );
 
+const hungBehind = waitNextHint("w", [st({ state: "running" }), st({ name: "hung", state: "failed", cause: "crashed", inflightTool: "bash" })]);
+check(
+	"wait hint: a lane that died with bash in flight is named as a possibly orphaned command, behind running lanes too",
+	hungBehind?.includes("1 failed (crashed) while lanes still run; hung crashed with bash in flight at death — its command may still be running untracked; check by hand; hold sits out") === true,
+	hungBehind,
+);
+const hungTerminal = waitNextHint("w", [
+	st({ name: "hung", state: "failed", cause: "crashed", inflightTool: "bash" }),
+	st({ name: "stuck", state: "failed", cause: "crashed", inflightTool: "read" }),
+	st({ name: "tokill", state: "failed", cause: "killed", inflightTool: "bash" }),
+	st({ name: "late", state: "failed", cause: "deadline", inflightTool: "bash" }),
+]);
+check(
+	"wait hint: only crashed-with-bash earns the orphaned-command warning — not other tools, not killed or deadline lanes",
+	hungTerminal?.includes("resume; hung crashed with bash in flight at death") === true &&
+		!hungTerminal.includes("stuck crashed") &&
+		!hungTerminal.includes("tokill crashed") &&
+		!hungTerminal.includes("late crashed") &&
+		hungTerminal.endsWith("release the wave when done]"),
+	hungTerminal,
+);
+const crashedLine = formatLaneLine(st({ name: "oom", state: "failed", cause: "crashed" }));
+check(
+	"status line: a crashed lane with no stderr says so; a real tail still shows; other causes print no err line",
+	crashedLine.endsWith("err: no stderr — the process wrote nothing before it died (SIGKILL, the OOM killer's signal, leaves none)") &&
+		formatLaneLine(st({ state: "failed", cause: "crashed", errTail: "boom" })).endsWith("err: boom") &&
+		!formatLaneLine(st({ state: "failed", cause: "killed" })).includes("err:"),
+	crashedLine,
+);
+
 const cHint = collectNextHint("survey");
 check(
 	"collect hint: one bracketed line chaining release, naming artifact deletion",
@@ -465,6 +495,17 @@ check(
 			!twoHeads[1].includes("resumes:") &&
 			twoHeads[2] === "  resumes: </w/k9-sessions/1_k9.jsonl>" &&
 			oneHead[1] === "  resumes: </w/k9-sessions/1_k9.jsonl>"
+		);
+	})(),
+);
+check(
+	"inspector: a lane that died with bash in flight carries the warning after the resumes line, and says when it wrote no stderr",
+	(() => {
+		const out = formatLaneInspector({ ...inspBase, status: st({ state: "failed", cause: "crashed", inflightTool: "bash" }), parentSession: "/w/k9-sessions/1_k9.jsonl" }, (p) => p).split("\n");
+		return (
+			out[2] === "  resumes: /w/k9-sessions/1_k9.jsonl" &&
+			out[3] === "  warning: bash in flight at death — its command may still be running untracked; check by hand" &&
+			out[4] === "  err: no stderr — the process wrote nothing before it died (SIGKILL, the OOM killer's signal, leaves none)"
 		);
 	})(),
 );

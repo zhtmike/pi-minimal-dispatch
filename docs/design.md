@@ -100,7 +100,8 @@ signal to re-read the positioning above, not to grow the surface.
   --provider --model --thinking`), the persisted session files a continued lane forks
   (pi's own session format), the non-interactive prompt composition (`@file`
   text, then positional messages, into one user message — a continued lane's
-  notice rides it), the SIGTERM dispose's
+  notice rides it), the wording of the session-creation notice pi prints first
+  on stderr (kept out of `errTail` by matching its text), the SIGTERM dispose's
   order and the `<timestamp>_<id>.jsonl` session naming that date a lane's
   death (the event stream is unsubscribed before the aborted turn is persisted
   into the session file), and JSON event stream (`session` header,

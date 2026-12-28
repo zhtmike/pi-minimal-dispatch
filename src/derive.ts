@@ -392,6 +392,8 @@ function emptyUsage(): Usage {
 const ERR_TAIL_BYTES = 8192;
 const ERR_TAIL_LINES = 5;
 const ERR_LINE_MAX_CHARS = 300;
+// pi's first stderr line for every fresh lane — a session-creation notice, not a fault.
+const SESSION_NOTICE = /^Warning: No project session found with id '.*'; creating a new session with that id\.$/;
 
 /** One err line, width-capped — `.err` tails and transcript error messages share the cap. */
 function capErrLine(l: string): string {
@@ -421,7 +423,7 @@ function errTailFor(lane: LaneRecord): string | undefined {
 		const nl = body.indexOf("\n");
 		body = nl === -1 ? "" : body.slice(nl + 1); // the head line is partial — drop it
 	}
-	const lines = body.trim().split("\n").filter((l) => l !== "");
+	const lines = body.trim().split("\n").filter((l) => l !== "" && !SESSION_NOTICE.test(l));
 	if (lines.length === 0) return undefined;
 	return lines
 		.slice(-ERR_TAIL_LINES)
