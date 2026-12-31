@@ -717,12 +717,12 @@ check(
 		lanesCompletions("nope ", ["alpha"], () => []).length === 0,
 );
 
-const scan = (wave: string, ok: boolean, prior = false): WaveScan =>
+const scan = (wave: string, ok: boolean, prior = false, own = !prior): WaveScan =>
 	ok
-		? { ok: true, wave, workDir: `/w/${wave}`, statuses: [], priorSession: prior, createdAt: "2026-01-01T00:00:00Z" }
+		? { ok: true, wave, workDir: `/w/${wave}`, statuses: [], own, priorSession: prior, createdAt: "2026-01-01T00:00:00Z" }
 		: { ok: false, wave, workDir: `/w/${wave}`, error: "boom" };
 check(
-	"defaultWaveOf: the lone readable wave (prior sessions included) defaults; otherwise the wave list",
+	"defaultWaveOf: the lone readable wave defaults; otherwise the wave list",
 	(() => {
 		const d = (s: WaveScan[]) => defaultWaveOf(s);
 		return (

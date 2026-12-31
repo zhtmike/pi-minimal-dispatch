@@ -182,9 +182,10 @@ the default workDir at start, so its live lanes reach the footer without a
 
 A lane gone quiet badges `(1 idle 75s)`; a lane past its deadline badges
 `(1 overdue)` — signals, not verdicts. `/lanes` inspects waves without
-spending model tokens: bare `/lanes` lists every wave (with exactly one
-readable wave it shows that wave's table directly), `/lanes <wave>`
-prints the full table, `/lanes <wave> <lane>` shows one lane in detail —
+spending model tokens: bare `/lanes` lists this session's waves — the ones
+it dispatched or observed through a `lanes` call (with exactly one readable
+wave it shows that wave's table directly) — `/lanes <wave>` prints the full
+table for any wave by slug, `/lanes <wave> <lane>` shows one lane in detail —
 its trace, its artifact, its failure. Failed lanes link their transcript
 and `.err` where the terminal supports it. Full reference:
 [docs/api.md](docs/api.md#status-bar--lanes).

@@ -72,10 +72,11 @@ one deliberately small surface.
   refusing unsettled and foreign-owned waves.
 - **State**: derived on every call from the event stream, PID liveness, and
   the deadline — never stored, never stale. The statusbar and `/lanes` are
-  TUI conveniences over this derived state; `/lanes` additionally lists
-  waves across workDirs via its own fail-soft scanner and inspects single
-  lanes from the same event streams — TUI-owned derivation, never wired to
-  the tool surface.
+  TUI conveniences over this derived state; `/lanes` scans the default and
+  tracked workDirs via its own fail-soft scanner (its bare view scoped to
+  this session's own and observed waves), accepts any wave slug for
+  re-adoption, and inspects single lanes from the same event streams —
+  TUI-owned derivation, never wired to the tool surface.
 
 ## Non-goals
 

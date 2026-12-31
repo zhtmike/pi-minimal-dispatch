@@ -294,14 +294,14 @@ export function lanesUsageLine(): string {
 export function formatWaveList(scans: WaveScan[]): string {
 	const lines = scans.map((sc) => {
 		if (!sc.ok) return `  ${sc.wave} — manifest error: ${sc.error}`;
-		const prior = sc.priorSession ? " (prior session)" : "";
+		const tag = sc.priorSession ? " (prior session)" : !sc.own ? " (other session)" : "";
 		const counts: Record<string, number> = {};
 		for (const s of sc.statuses) counts[s.state] = (counts[s.state] ?? 0) + 1;
 		const states = ["running", "starting", "failed", "settled"]
 			.filter((k) => counts[k] > 0)
 			.map((k) => `${counts[k]} ${k}`)
 			.join(" · ");
-		return `  ${sc.wave}${prior} — ${sc.statuses.length} lane${sc.statuses.length === 1 ? "" : "s"} · ${states}`;
+		return `  ${sc.wave}${tag} — ${sc.statuses.length} lane${sc.statuses.length === 1 ? "" : "s"} · ${states}`;
 	});
 	const body = lines.length > 0 ? lines.join("\n") : "  no waves found";
 	return `waves:\n${body}\n${lanesUsageLine()}`;

@@ -381,15 +381,20 @@ empty ones dropped: `[telemetry | running-count] · [idle/overdue badge] ·
 
 Three forms:
 
-- `/lanes` — every wave with a manifest in the default workDir plus this
-  session's tracked workDirs: lane count, aggregate state, a
-  `(prior session)` tag on waves from a dead or unidentifiable
-  dispatcher, corrupt manifests listed with their error. Ends with the
-  grammar line. With exactly one readable wave scanned, bare `/lanes`
-  skips the listing and shows that wave's table (prior-session waves
-  included — any session may re-adopt).
+- `/lanes` — this session's waves in the default workDir plus its
+  tracked workDirs: the waves it dispatched (`owner.sid` is its session
+  id) and any it observed through a `lanes` call. Shows lane count and
+  aggregate state, tags an observed wave `(prior session)` when its
+  dispatcher is dead or unidentifiable and `(other session)` when it is
+  live-foreign or foreign-host, lists corrupt manifests with their error,
+  and ends with the grammar line. Waves from other sessions stay out of
+  the bare list unless this session observed them through a `lanes` call.
+  With exactly one readable wave in scope, bare `/lanes` skips the listing
+  and shows that wave's table directly.
 - `/lanes <wave>` — the per-lane table under a wave header (wall clock
-  since dispatch, summed tokens and cost).
+  since dispatch, summed tokens and cost) for any wave by slug in the
+  default or tracked workDirs — re-adoption is not limited to the bare
+  scope.
 - `/lanes <wave> <lane>` — single-lane inspector by state: settled lanes
   show metadata, a recent tool trace, and the artifact (or `not yet
   collected`); running lanes show the live trace — tool names with
@@ -405,10 +410,12 @@ paths, clickable when the terminal proves capable (pi's own OSC 8 gate —
 `PI_HYPERLINKS` overrides; plain absolute/`~` paths otherwise). A click
 opens the absolute `file://` target — it works exactly where the
 terminal's machine can reach the file, so under SSH+tmux the paths are
-for copy-paste. Completion is two-level: wave slugs first, then lane
-slugs of the selected wave. The list follows letters and Space while you
-type; Tab or Enter applies the highlighted row (Tab can never open the
-list — the host routes it to command-name or file completion); after an
+for copy-paste. Completion is two-level over this session's wave slugs
+first, then lane slugs of the selected wave; an explicit `/lanes <wave>`
+still accepts any slug in the default or tracked workDirs. The list
+follows letters and Space while you type; Tab or Enter applies the
+highlighted row (Tab can never open the list — the host routes it to
+command-name or file completion); after an
 apply, type a letter or Backspace to reopen, and if Tab ever showed file
 paths, Esc once then a letter returns to wave/lane completion. Each
 table line tags the lane with its model — short id (provider prefix
