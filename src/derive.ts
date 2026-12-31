@@ -887,6 +887,8 @@ export type WaveScan =
 			workDir: string;
 			/** Derivation snapshot at scan time — the listing renders, never re-derives. */
 			statuses: LaneStatus[];
+			/** Owner is this session. */
+			own: boolean;
 			/** Owner is provably a dead session (or a pre-owner manifest), not this one. */
 			priorSession: boolean;
 			createdAt: string;
@@ -942,6 +944,7 @@ export function scanWaves(workDirs: string[], selfSid: string, currentHost: stri
 					wave,
 					workDir,
 					statuses: deriveLanes(m.lanes, now),
+					own: owner === "own",
 					priorSession: owner === "dead" || owner === "unknown",
 					createdAt: m.createdAt,
 				});
@@ -951,6 +954,15 @@ export function scanWaves(workDirs: string[], selfSid: string, currentHost: stri
 		}
 	}
 	return out.sort((a, b) => a.wave.localeCompare(b.wave));
+}
+
+/**
+ * The bare `/lanes` scope: this session's own waves plus any wave it has observed
+ * through a `lanes` call (`tracked` maps wave slug to workDir). Corrupt manifests
+ * stay listed — they carry no owner to classify, and errors are never dropped.
+ */
+export function sessionScans(scans: WaveScan[], tracked: ReadonlyMap<string, string>): WaveScan[] {
+	return scans.filter((sc) => !sc.ok || sc.own || tracked.get(sc.wave) === sc.workDir);
 }
 
 /**

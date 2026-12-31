@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.1 — 2026-12-31
+
+A newly created session still saw another session's lanes in `/lanes`. The
+footer was already session-scoped, but bare `/lanes` scanned every manifest
+in the default workDir: a lone readable wave — its own session's or a dead
+or live sibling's — was rendered as the table directly, live-foreign waves
+carried no tag in the listing, and completions offered every wave slug.
+The scan collapsed ownership to a `priorSession` boolean (dead or
+unknown dispatcher) and exposed no way to separate this session's own
+waves from another live session's.
+
+Bare `/lanes` now lists only the waves this session owns or has observed
+through a `lanes` call; a lone wave defaults to its table only inside that
+scope, observed other waves are tagged `(prior session)` or `(other
+session)`, and completions follow the same scope. Corrupt manifests remain
+listed with their error. Explicit `/lanes <wave>` still resolves any wave
+by slug in the default or tracked workDirs for re-adoption, and the `lanes`
+tool is unchanged.
+
 ## 0.10.0 — 2026-12-28
 
 A dead lane's cause flipped with the clock that read it. `crashed` versus

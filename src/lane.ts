@@ -633,9 +633,9 @@ export function lanesCompletions(
 }
 
 /**
- * Bare `/lanes` default: the lone readable wave's scan — prior-session waves
- * included (any session may re-adopt). Undefined keeps the wave-list rendering;
- * the caller renders the wave table from the scan's own workDir, no re-find.
+ * Bare `/lanes` default: the lone readable scan from the caller's session-scoped
+ * set. Undefined keeps the wave-list rendering; the caller renders the wave table
+ * from the scan's own workDir, no re-find.
  */
 export function defaultWaveOf(scans: WaveScan[]): { wave: string; workDir: string } | undefined {
 	if (scans.length !== 1 || !scans[0].ok) return undefined;

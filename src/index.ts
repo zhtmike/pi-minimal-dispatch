@@ -39,11 +39,11 @@ import {
 	releaseWave,
 	scanWaves,
 	sessionDirFor,
+	sessionScans,
 	sessionParentOf,
 	unconsumedTranscripts,
 	usageRecordFor,
 	waitForTerminal,
-	waveSlugsIn,
 	waveTerminal,
 	writeManifestAtomic,
 } from "./derive.ts";
@@ -647,11 +647,13 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("lanes", {
 		description: "Inspect waves/lanes — /lanes [wave] [lane]",
 		getArgumentCompletions: (arg) => {
-			// Filenames only for level 1 — no derivation on the keystroke path.
-			const dirs = scanDirs();
-			const slugs = [...new Set(dirs.flatMap((d) => waveSlugsIn(d)))];
+			// This session's own/observed waves only — no derivation on the keystroke path.
+			const slugs = [...tracked]
+				.filter(([wave, dir]) => fs.existsSync(manifestPathFor(dir, wave)))
+				.map(([wave]) => wave)
+				.sort((a, b) => a.localeCompare(b));
 			return lanesCompletions(arg, slugs, (wave) => {
-				const dir = tracked.get(wave) ?? dirs.find((d) => fs.existsSync(manifestPathFor(d, wave)));
+				const dir = tracked.get(wave);
 				if (dir === undefined) return [];
 				try {
 					return readManifest(dir, wave).lanes.map((l) => l.name);
@@ -671,7 +673,7 @@ export default function (pi: ExtensionAPI) {
 				let scanDir: string | undefined;
 				if (wave === undefined) {
 					// The lone readable wave skips the wave ceremony: bare /lanes is its table.
-					const scans = scanWaves(scanDirs(), ctx.sessionManager.getSessionId(), hostname(), Date.now());
+					const scans = sessionScans(scanWaves(scanDirs(), ctx.sessionManager.getSessionId(), hostname(), Date.now()), tracked);
 					const lone = defaultWaveOf(scans);
 					if (lone === undefined) {
 						ctx.ui.notify(formatWaveList(scans), "info");

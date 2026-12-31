@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type LaneRecord, type Manifest, type WaveOwner, deriveLane, deriveLanes, deriveTrace, finalAssistantText, groupAlive, laneEvents, liveUnsettledLanes, ownedWavesIn, pidAlive, processStartId, readManifest, scanWaves, sessionDirFor, sessionParentOf, startIdBatch, startTokenFromStatLine, usageRecordFor, waveSlugsIn, waveTerminal, waitForTerminal, writeManifestAtomic, findSessionFiles } from "../src/derive.ts";
+import { type LaneRecord, type Manifest, type WaveOwner, deriveLane, deriveLanes, deriveTrace, finalAssistantText, groupAlive, laneEvents, liveUnsettledLanes, ownedWavesIn, pidAlive, processStartId, readManifest, scanWaves, sessionDirFor, sessionParentOf, sessionScans, startIdBatch, startTokenFromStatLine, usageRecordFor, waveSlugsIn, waveTerminal, waitForTerminal, writeManifestAtomic, findSessionFiles } from "../src/derive.ts";
 import { parseEvents, parseEventsTail } from "../src/events.ts";
 
 let failures = 0;
@@ -642,10 +642,15 @@ fs.rmSync(workDir3, { recursive: true, force: true });
 		owner: { sid: "self", pid: process.pid, host: os.hostname(), lstart: processStartId(process.pid) },
 		lanes: [],
 	});
+	writeManifestAtomic({
+		version: 1, wave: "delta", workDir: dirB, createdAt: new Date().toISOString(),
+		owner: { sid: "other", pid: process.pid, host: os.hostname(), lstart: processStartId(process.pid) },
+		lanes: [],
+	});
 
 	check(
 		"waveSlugsIn: manifest filenames only",
-		JSON.stringify(waveSlugsIn(dirA)) === JSON.stringify(["alpha"]) && JSON.stringify(waveSlugsIn(dirB)) === JSON.stringify(["beta", "gamma"]),
+		JSON.stringify(waveSlugsIn(dirA)) === JSON.stringify(["alpha"]) && JSON.stringify(waveSlugsIn(dirB)) === JSON.stringify(["beta", "delta", "gamma"]),
 	);
 	check("waveSlugsIn: a missing dir is no suggestions, not a throw", waveSlugsIn(path.join(tmp, "nope")).length === 0);
 
@@ -664,11 +669,30 @@ fs.rmSync(workDir3, { recursive: true, force: true });
 	const alpha = scans.find((s) => s.wave === "alpha")!;
 	const beta = scans.find((s) => s.wave === "beta")!;
 	const gamma = scans.find((s) => s.wave === "gamma")!;
+	const delta = scans.find((s) => s.wave === "delta")!;
 	check(
-		"scanWaves: dead owner flags prior session, own wave does not, dir dedupe holds",
-		scans.length === 3 && alpha.ok && alpha.priorSession === true && alpha.statuses.length === 1 &&
-			gamma.ok && gamma.priorSession === false,
-		JSON.stringify(scans.map((s) => ({ w: s.wave, ok: s.ok, prior: s.ok ? s.priorSession : undefined }))),
+		"scanWaves: own/live-foreign/dead ownership flags, dir dedupe holds",
+		scans.length === 4 && alpha.ok && alpha.priorSession === true && alpha.own === false && alpha.statuses.length === 1 &&
+			gamma.ok && gamma.priorSession === false && gamma.own === true &&
+			delta.ok && delta.priorSession === false && delta.own === false,
+		JSON.stringify(scans.map((s) => ({ w: s.wave, ok: s.ok, own: s.ok ? s.own : undefined, prior: s.ok ? s.priorSession : undefined }))),
+	);
+	const tracked = new Map<string, string>([["delta", dirB]]);
+	const visible = sessionScans(scans, tracked);
+	check(
+		"sessionScans: bare /lanes shows own + observed waves, hides untracked other/prior, keeps corrupt",
+		JSON.stringify(visible.map((s) => s.wave)) === JSON.stringify(["beta", "delta", "gamma"]),
+		JSON.stringify(visible.map((s) => s.wave)),
+	);
+	check(
+		"sessionScans: an observed prior wave enters the scope",
+		JSON.stringify(sessionScans(scans, new Map([["alpha", dirA]])).map((s) => s.wave)) === JSON.stringify(["alpha", "beta", "gamma"]),
+		JSON.stringify(sessionScans(scans, new Map([["alpha", dirA]])).map((s) => s.wave)),
+	);
+	check(
+		"sessionScans: another workDir's same slug does not enter",
+		JSON.stringify(sessionScans(scans, new Map([["alpha", dirB]])).map((s) => s.wave)) === JSON.stringify(["beta", "gamma"]),
+		JSON.stringify(sessionScans(scans, new Map([["alpha", dirB]])).map((s) => s.wave)),
 	);
 	check(
 		"scanWaves: a corrupt manifest is listed with its error, never dropped",

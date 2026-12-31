@@ -407,18 +407,20 @@ check(
 check("usage line: the three forms, one line", lanesUsageLine() === "usage: /lanes [wave] [lane] — list waves · inspect one wave · inspect one lane");
 
 const scanOk = (wave: string, over: Partial<Extract<WaveScan, { ok: true }>> = {}): WaveScan =>
-	({ ok: true, wave, workDir: "/w", statuses: [st({ name: "a" }), st({ state: "settled", name: "b" })], priorSession: false, createdAt: new Date().toISOString(), ...over });
+	({ ok: true, wave, workDir: "/w", statuses: [st({ name: "a" }), st({ state: "settled", name: "b" })], own: true, priorSession: false, createdAt: new Date().toISOString(), ...over });
 check(
-	"wave list: lane count + aggregate state, prior-session tag, corrupt manifest listed, usage line last",
+	"wave list: lane count + aggregate state, prior/other-session tags, corrupt manifest listed, usage line last",
 	(() => {
 		const out = formatWaveList([
 			scanOk("alpha"),
-			scanOk("beta", { priorSession: true, statuses: [st({ state: "failed", cause: "deadline", name: "a" })] }),
+			scanOk("beta", { own: false, priorSession: true, statuses: [st({ state: "failed", cause: "deadline", name: "a" })] }),
+			scanOk("gamma", { own: false }),
 			{ ok: false, wave: "broken", workDir: "/w", error: "Unexpected token" },
 		]);
 		return (
 			out.includes("alpha — 2 lanes · 1 running · 1 settled") &&
 			out.includes("beta (prior session) — 1 lane · 1 failed") &&
+			out.includes("gamma (other session) — 2 lanes · 1 running · 1 settled") &&
 			out.includes("broken — manifest error: Unexpected token") &&
 			out.endsWith(lanesUsageLine())
 		);
