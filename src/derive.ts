@@ -1,7 +1,7 @@
 /**
  * pi-minimal-dispatch derived-state core — manifest registry, process
  * liveness, and lane state derivation. Pure Node builtins: importable and
- * testable without the pi host. Contract: README.md + docs/API.md.
+ * testable without the pi host. Contract: README.md + docs/api.md.
  */
 
 import { execFileSync } from "node:child_process";
@@ -622,8 +622,6 @@ export function usageRecordFor(wave: string, lane: string, state: LaneStatus["st
 	};
 }
 
-// --- lane status ------------------------------------------------------------
-
 // --- model pin identity ----------------------------------------------------
 
 /** Split a model pin's `:level` suffix — last colon plus a valid level word; ids like `qwen3-coder:exacto` keep theirs. */
@@ -631,6 +629,8 @@ export function splitModelPin(pin: string): { model: string; thinking?: string }
 	const m = pin.match(/^(.+):(off|minimal|low|medium|high|xhigh|max)$/);
 	return m === null ? { model: pin } : { model: m[1], thinking: m[2] };
 }
+
+// --- lane status ------------------------------------------------------------
 
 /** Manifest-fact base for a lane no transcript could be derived for. */
 function bareStatus(lane: LaneRecord): LaneStatus {

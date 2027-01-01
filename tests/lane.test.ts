@@ -518,7 +518,7 @@ check("briefs: an inline-brief lane needs no file", missingBriefs([{ name: "i", 
 	const sd = path.join(wd, "src-sessions");
 	fs.mkdirSync(sd);
 	const dead = spawnSync("sh", ["-c", "exit 0"]);
-	const live = spawn("sh", ["-c", "sleep 30"]);
+	const live = spawn("sleep", ["30"], { stdio: "ignore" });
 	await new Promise((r) => setTimeout(r, 200));
 	const eventsOf = (name: string, settled: boolean) => {
 		const p = path.join(wd, `src-${name}.events.jsonl`);

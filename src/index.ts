@@ -3,7 +3,7 @@
  * `dispatch`: spawn a wave of detached `timeout … pi --mode json …` lanes, return immediately.
  * `lanes`: stateless status/kill/collect over the wave's manifest + event streams.
  * The lane protocol is fixed (`--mode json --session-dir <dir> --session-id <name> -ns`); every variable
- * knob is configurable (docs/API.md → Configuration).
+ * knob is configurable (docs/api.md → Configuration).
  */
 
 import { spawn } from "node:child_process";
@@ -192,9 +192,9 @@ const dispatchTool = defineTool({
 				model: Type.Optional(Type.String({ description: "Pin a model id, pi's id:thinking suffix allowed; with a scoped set (`enabledModels`, or `--models` at startup) the pin must be one of it, else refused; omitted: config's `defaultLaneModel` if set, else pi's startup selection (a `resume` keeps its source's) — not necessarily this session's active model" })),
 				thinking: Type.Optional(stringEnum(["off", "minimal", "low", "medium", "high", "xhigh", "max"], { description: "Pin a thinking level; wins over model's :level suffix — status reports the actual level" })),
 				deadlineSec: Type.Optional(Type.Number({ description: "Deadline leash in seconds (config default: 900)", minimum: 1 })),
-				tools: Type.Optional(Type.String({ description: "Tool allowlist, comma-separated; default 'read,grep,find,ls' (read-only). Role shapes: research+web 'read,grep,find,ls,codemode' with mcp:true; verification 'read,grep,find,ls,bash' (runs tests, edits nothing); implementation 'read,grep,find,ls,bash,edit,write' (+ codemode, mcp:true when it needs online resources). Grant bash/edit/write only with cause" })),
+				tools: Type.Optional(Type.String({ description: "Tool allowlist, comma-separated; default 'read,grep,find,ls' (read-only)" })),
 				noExtensions: Type.Optional(Type.Boolean({ description: "Drop all extensions incl. MCP (passes -ne)" })),
-				mcp: Type.Optional(Type.Boolean({ description: "true: connect MCP servers — the lane's tools must then name a route to them ('codemode' or 'tool_search'; an 'mcp__server__*' entry alone reaches only direct-exposure servers — pair it with codemode); default false — no MCP servers connect" })),
+				mcp: Type.Optional(Type.Boolean({ description: "true: connect MCP servers — the lane's tools must then name a route to them ('codemode' or 'tool_search'); default false — no MCP servers connect" })),
 				resume: Type.Optional(Type.String({ description: "'<wave>/<lane>' — resume a settled or failed lane with its context intact (a non-destructive fork); the brief is the follow-up instruction" })),
 			}),
 			{ minItems: 1 },
@@ -346,7 +346,7 @@ const lanesTool = defineTool({
 		waitMode: Type.Optional(
 			stringEnum(["all", "hold", "any"], { description: "'all' (default): every lane settled or any failed · 'hold': sit out known failures until all lanes are terminal · 'any': return at the first terminal lane" }),
 		),
-		waitSec: Type.Optional(Type.Number({ description: "max seconds to hold the call open (default 300; 1–3600)", minimum: 1, maximum: 3600 })),
+		waitSec: Type.Optional(Type.Number({ description: "max seconds to hold the call open (default 300)", minimum: 1, maximum: 3600 })),
 		inlineMaxBytes: Type.Optional(
 			Type.Integer({
 				minimum: 0,

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.10.2 — 2027-01-01
+
+Three parameter descriptions said more than a schema carries. `tools` held
+the role recipes — research, verification, implementation allowlists — and
+the taste rule "grant bash/edit/write only with cause"; `mcp` restated the
+`assertLaneTools` refusal for an `mcp__server__*` entry with no route;
+`waitSec` restated its own `minimum`/`maximum`. Every description token
+rides every request of every session, paid even when no wave is ever
+dispatched, and the README's "the tool schemas deliberately carry no usage
+policy" was false of the package's own schema. The three now read 268 bytes
+where they read 656: `tools` states the default, `mcp` the route requirement,
+`waitSec` its default. The recipes were already in `docs/api.md`
+(`lanes[].tools`) and the README policy block; the refusal still names the
+fix on attempt, before the slug claim. No parameter, enum, default, or
+refusal moved — every valid call stays valid.
+
+The rest: two file-header comments pointed at `docs/API.md`, which does not
+exist on a case-sensitive filesystem — the file is `docs/api.md`. A stray
+section header in `derive.ts` labelled `model pin identity` content as
+`lane status`; it now sits above the status functions. `docs/api.md`'s
+`briefPath` row read as if the package wrote file briefs before the wave
+claim — a caller's file exists before the call; only inline briefs are
+written, after the claim. `docs/design.md`'s "what can break" list now names
+`PI_MINIMAL_DISPATCH_CHILD`, which `docs/api.md` already declared a
+cross-package contract.
+
+One test was flaky under load: `waitForTerminal: abort wakes immediately`
+asserted a sub-second wake against a 2 s poll, so a scheduler delay past the
+poll read as a miss. The poll is now 20 s and the bound 15 s — the wake is
+attributable to the abort alone. No runtime change.
+
+The suite itself took 66 s: three liveness fixtures spawned
+`sh -c "sleep 30"` over pipes, so the `SIGKILL` meant for `sh` left `sleep`
+alive holding the script's stdio until it timed out — 30 s per site, all
+wall-clock. The fixtures spawn `sleep` directly with `stdio: "ignore"` and
+`npm test` runs in 4.5 s; CONTRIBUTING pins the two-minute budget.
+
 ## 0.10.1 — 2026-12-31
 
 A newly created session still saw another session's lanes in `/lanes`. The

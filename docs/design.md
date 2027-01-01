@@ -105,9 +105,11 @@ signal to re-read the positioning above, not to grow the surface.
   on stderr (kept out of `errTail` by matching its text), the SIGTERM dispose's
   order and the `<timestamp>_<id>.jsonl` session naming that date a lane's
   death (the event stream is unsubscribed before the aborted turn is persisted
-  into the session file), and JSON event stream (`session` header,
-  `message_start`/`message_end`, `agent_settled`). The flags and the event
-  stream have each changed within pi's 1.x line before —
+  into the session file), the JSON event stream (`session` header,
+  `message_start`/`message_end`, `agent_settled`), and the
+  `PI_MINIMAL_DISPATCH_CHILD=1` marker a lane runs under — a cross-package
+  contract other extensions key on (api.md, recursion guard). The flags and
+  the event stream have each changed within pi's 1.x line before —
   `--tools` semantics moved in 1.0.4 (patterns, `mcp__` entries) and 1.1.0
   (`+name`/`-name` modifiers, which this extension rejects at the tool
   boundary precisely because they silently widen the default selection).
