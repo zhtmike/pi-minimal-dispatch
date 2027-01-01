@@ -15,6 +15,9 @@ pi -e ./src/index.ts                            # load the extension for one ses
 
 The extension targets macOS and Linux — GNU `timeout` must be available,
 plus `ps -o lstart=` on macOS (Linux reads `/proc/<pid>/stat` directly).
+The whole suite runs in a few seconds; keep `npm test` under two minutes —
+a liveness fixture is a child with `stdio: "ignore"` that is killed before
+the script ends, never one left holding the script's pipes.
 
 ## CI & releasing
 

@@ -332,7 +332,7 @@ check("finalAssistantText: no assistant message = empty", finalAssistantText([{ 
 const workDir2 = fs.mkdtempSync(path.join(os.tmpdir(), "pi-minimal-dispatch-wait-"));
 const wEvents = path.join(workDir2, "w.events.jsonl");
 const wErr = path.join(workDir2, "w.err");
-const child = spawn("sh", ["-c", "sleep 30"]); // real liveness for the running state
+const child = spawn("sleep", ["30"], { stdio: "ignore" }); // real liveness for the running state
 const wLane: LaneRecord = {
 	name: "w",
 	briefPath: "/dev/null",
@@ -424,17 +424,18 @@ writeWEvents([JSON.stringify({ type: "session", id: "s" })]);
 	);
 }
 
-// waitForTerminal: an aborted signal wakes at the abort instant, not at the next poll.
+// waitForTerminal: an aborted signal wakes at the abort instant, not at the next poll — a 20 s poll makes the
+// wake attributable to the abort alone, whatever the scheduler's latency under load.
 writeWEvents([JSON.stringify({ type: "session", id: "s" })]);
 {
 	const controller = new AbortController();
 	setTimeout(() => controller.abort(), 120);
 	const t0 = Date.now();
-	const statuses = await waitForTerminal(workDir2, "w", 10000, 2000, controller.signal);
+	const statuses = await waitForTerminal(workDir2, "w", 30000, 20000, controller.signal);
 	const elapsed = Date.now() - t0;
 	check(
 		"waitForTerminal: abort wakes immediately with current state",
-		statuses[0].state === "running" && elapsed >= 100 && elapsed < 1000,
+		statuses[0].state === "running" && elapsed >= 100 && elapsed < 15000,
 		`state ${statuses[0].state} elapsed ${elapsed}ms`,
 	);
 }
@@ -445,7 +446,7 @@ fs.rmSync(workDir2, { recursive: true, force: true });
 // --- waitForTerminal mode: any (first-terminal wake) ------------------------
 
 const workDir3 = fs.mkdtempSync(path.join(os.tmpdir(), "pi-minimal-dispatch-any-"));
-const slowChild = spawn("sh", ["-c", "sleep 30"]); // real liveness for the still-running lane
+const slowChild = spawn("sleep", ["30"], { stdio: "ignore" }); // real liveness for the still-running lane
 const mkAnyLane = (name: string, pid: number): LaneRecord => ({
 	name,
 	briefPath: "/dev/null",
