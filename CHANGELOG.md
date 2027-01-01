@@ -28,7 +28,7 @@ cross-package contract.
 
 One test was flaky under load: `waitForTerminal: abort wakes immediately`
 asserted a sub-second wake against a 2 s poll, so a scheduler delay past the
-poll read as a miss. The poll is now 20 s and the bound 15 s — the wake is
+1 s bound read as a miss. The poll is now 20 s and the bound 15 s — the wake is
 attributable to the abort alone. No runtime change.
 
 The suite itself took 66 s: three liveness fixtures spawned
